@@ -231,6 +231,21 @@ impl AgentKind {
             AgentKind::Opencode => &[".config/opencode", ".local/share/opencode/auth.json"],
         }
     }
+
+    /// Paths (relative to the owner's home) excluded from provisioning
+    /// even when they live inside a copied directory. These are host
+    /// runtime state whose credentials must NOT enter a jail: opencode's
+    /// `service.json` holds the password of the HOST's background service
+    /// — and because a pf jail shares the host's loopback, a jailed
+    /// process holding that password could drive the host's unjailed
+    /// service (jail escape via copied credentials). The jail's own
+    /// service generates a fresh service.json on first run.
+    pub fn provision_exclusions(&self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Pi => &[],
+            AgentKind::Opencode => &[".config/opencode/service.json"],
+        }
+    }
 }
 
 /// `[agent]` profile section: declares the known agent this profile
@@ -931,5 +946,10 @@ branch = "algiz-sandbox"
             AgentKind::Opencode.provision_paths(),
             &[".config/opencode", ".local/share/opencode/auth.json"]
         );
+        assert_eq!(
+            AgentKind::Opencode.provision_exclusions(),
+            &[".config/opencode/service.json"]
+        );
+        assert!(AgentKind::Pi.provision_exclusions().is_empty());
     }
 }

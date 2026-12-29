@@ -107,6 +107,22 @@ pub fn provision(
             ));
         }
 
+        // Remove excluded host runtime state (e.g. opencode's
+        // service.json — the HOST service's password must not enter
+        // the jail; see AgentKind::provision_exclusions).
+        for exclusion in kind.provision_exclusions() {
+            let excluded = sandbox_home.join(exclusion);
+            if let Ok(m) = std::fs::symlink_metadata(&excluded) {
+                if m.is_dir() {
+                    let _ = std::fs::remove_dir_all(&excluded);
+                } else {
+                    let _ = std::fs::remove_file(&excluded);
+                }
+                logger.daemon(&format!("agent.provision: excluded {exclusion}"));
+                report.push(format!("{exclusion}: excluded (host runtime state)"));
+            }
+        }
+
         // Lock down: service-owned, dirs 0700, files 0600 (credentials).
         fsutil::chown_recursive(&dst, uid, gid);
         fsutil::chmod_recursive(&dst, 0o700, 0o600);
