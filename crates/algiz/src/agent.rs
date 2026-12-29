@@ -232,7 +232,10 @@ pub fn cmd_agent_find(name: &str) -> std::process::ExitCode {
     };
     match find_agent(kind) {
         Some(path) => {
-            println!("{name}: verified at {path}");
+            let version = run_capture(&path, &["--version"], VERSION_TIMEOUT)
+                .map(|(out, _)| out.trim().to_string())
+                .unwrap_or_default();
+            println!("{name} {version}: verified at {path}");
             std::process::ExitCode::SUCCESS
         }
         None => fail(&format!(
@@ -250,11 +253,9 @@ pub fn cmd_agent_install(name: &str) -> std::process::ExitCode {
         Err(e) => return e,
     };
 
-    if let Some(path) = find_agent(kind) {
-        println!("{name} is already installed and verified at {path}");
-        return std::process::ExitCode::SUCCESS;
-    }
-
+    // No short-circuit: an explicit install request means refresh —
+    // brew/npm are idempotent, and re-running refreshes the root-owned
+    // pi copy after upstream upgrades.
     match kind {
         AgentKind::Opencode => {
             let Some(brew) = find_tool("brew") else {

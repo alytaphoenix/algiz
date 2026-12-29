@@ -61,9 +61,14 @@ pub fn install_pi(logger: &Logger, prefix: &str) -> Result<Vec<String>, String> 
     let pkg_json_path = format!("{pkg_src}/package.json");
     let pkg_json = std::fs::read_to_string(&pkg_json_path)
         .map_err(|_| format!("agent install-pi: no package at {pkg_src}"))?;
-    let pkg_name = serde_json::from_str::<serde_json::Value>(&pkg_json)
-        .ok()
+    let parsed = serde_json::from_str::<serde_json::Value>(&pkg_json).ok();
+    let pkg_name = parsed
+        .as_ref()
         .and_then(|v| v["name"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    let pkg_version = parsed
+        .as_ref()
+        .and_then(|v| v["version"].as_str().map(str::to_owned))
         .unwrap_or_default();
     if !algiz_core::profile::pi_package_name_matches(&pkg_name) {
         return Err(format!(
@@ -107,7 +112,10 @@ pub fn install_pi(logger: &Logger, prefix: &str) -> Result<Vec<String>, String> 
     }
     fsutil::chown_recursive(&bundle_dst, 0, 0);
     fsutil::chmod_recursive(&bundle_dst, 0o755, 0o644);
-    report.push("bundle: installed".to_string());
+    // Provenance in the report: exactly what was adopted, from where.
+    report.push(format!(
+        "bundle: installed {pkg_name} {pkg_version} from {prefix}"
+    ));
 
     // Launcher wrapper.
     let wrapper = dst_dir.join("pi");
