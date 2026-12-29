@@ -350,7 +350,10 @@ fn normalize_modes(root: &Path) {
     /// daemon is root; dropping avoids root-owned files in user repos and
     /// satisfies git's safe.directory ownership check). Hooks are disabled
     /// via command-scoped core.hooksPath so a repo's hook scripts never
-    /// run with daemon-invoked privileges.
+    /// run with daemon-invoked privileges. HOME is set to the target
+    /// uid's home from the system user database — without this the child
+    /// inherits the daemon's HOME and git reads the wrong global config
+    /// (field finding: identity lookup always came up empty).
     fn git_as(&self, uid: u32, gid: u32, args: &[&str]) -> ProcessResult {
         self.git_as_timeout(uid, gid, args, GIT_TIMEOUT)
     }
@@ -374,6 +377,9 @@ fn normalize_modes(root: &Path) {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         command.env("GIT_TERMINAL_PROMPT", "0");
+        if let Some(home) = home_for_uid(uid) {
+            command.env("HOME", home);
+        }
         process::run_command(command, Some(timeout))
     }
 
@@ -696,6 +702,36 @@ fn normalize_modes(root: &Path) {
                     "prune",
                 ],
             );
+        }
+    }
+}
+
+/// Home directory for a uid, from the system user database (getpwuid_r).
+/// Used to set HOME for uid-dropped git children so git reads that
+/// user's global config rather than the daemon's.
+fn home_for_uid(uid: u32) -> Option<String> {
+    unsafe {
+        let mut pwd: libc::passwd = std::mem::zeroed();
+        let mut buf = vec![0u8; 16384];
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let rc = libc::getpwuid_r(
+            uid,
+            &mut pwd,
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            &mut result,
+        );
+        if rc == 0 && !result.is_null() && !pwd.pw_dir.is_null() {
+            let home = std::ffi::CStr::from_ptr(pwd.pw_dir)
+                .to_string_lossy()
+                .into_owned();
+            if home.is_empty() {
+                None
+            } else {
+                Some(home)
+            }
+        } else {
+            None
         }
     }
 }
