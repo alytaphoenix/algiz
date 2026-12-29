@@ -278,6 +278,13 @@ impl WorktreeManager {
                 continue;
             }
             let target_str = target.to_string_lossy().into_owned();
+            if !target.join(".git").exists() {
+                report.push(format!(
+                    "{}: skipped (not a git repository — data copies have nothing to export)",
+                    entry.dest
+                ));
+                continue;
+            }
             let source_meta = std::fs::metadata(&entry.source)
                 .map_err(|e| format!("worktree source {}: {e}", entry.source))?;
             let (suid, sgid) = (source_meta.uid(), source_meta.gid());
