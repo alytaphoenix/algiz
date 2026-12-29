@@ -24,6 +24,20 @@ pub fn chown(path: &str, uid: u32, gid: u32) -> io::Result<()> {
     }
 }
 
+/// chown(2) without following symlinks — for recursive walks over trees
+/// that may contain links planted by a sandboxed process.
+pub fn lchown(path: &str, uid: u32, gid: u32) -> io::Result<()> {
+    let c_path = CString::new(path).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    // SAFETY: c_path is a valid NUL-terminated string; lchown does not
+    // retain the pointer.
+    let rc = unsafe { libc::lchown(c_path.as_ptr(), uid, gid) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 fn lookup_user(name: &str) -> Option<u32> {
     let c_name = CString::new(name).ok()?;
     // SAFETY: c_name is valid; the returned pointer is checked for null
@@ -101,34 +115,49 @@ pub fn write_file_atomic(
 
 /// Recursively chown a tree (used when deleting a profile whose service
 /// account is being removed, so no files are left owned by a dead uid).
+///
+/// SECURITY: never follows symlinks. Sandbox trees can contain links
+/// planted by the sandboxed process pointing anywhere on the host; the old
+/// implementation followed them and would have chowned host files (e.g.
+/// ~/.ssh keys) on profile delete. Links are chowned themselves via
+/// lchown; their targets are never touched.
 pub fn chown_recursive(root: &Path, uid: u32, gid: u32) {
+    let Ok(meta) = fs::symlink_metadata(root) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        let _ = lchown(&root.to_string_lossy(), uid, gid);
+        return;
+    }
     let _ = chown(&root.to_string_lossy(), uid, gid);
-    if let Ok(entries) = fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                chown_recursive(&path, uid, gid);
-            } else {
-                let _ = chown(&path.to_string_lossy(), uid, gid);
+    if meta.is_dir() {
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                chown_recursive(&entry.path(), uid, gid);
             }
         }
     }
 }
 
 /// Recursively chmod directories and files under a root (data-dir mode
-/// policy: dirs get dir_mode, files get file_mode).
+/// policy: dirs get dir_mode, files get file_mode). Never follows
+/// symlinks — symlink permissions are not meaningful on macOS and
+/// following them could chmod host files outside the tree.
 pub fn chmod_recursive(root: &Path, dir_mode: u32, file_mode: u32) {
-    if root.is_dir() {
-        let _ = chmod(&root.to_string_lossy(), dir_mode);
+    let Ok(meta) = fs::symlink_metadata(root) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
     }
-    if let Ok(entries) = fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                chmod_recursive(&path, dir_mode, file_mode);
-            } else {
-                let _ = chmod(&path.to_string_lossy(), file_mode);
+    if meta.is_dir() {
+        let _ = chmod(&root.to_string_lossy(), dir_mode);
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                chmod_recursive(&entry.path(), dir_mode, file_mode);
             }
         }
+    } else {
+        let _ = chmod(&root.to_string_lossy(), file_mode);
     }
 }

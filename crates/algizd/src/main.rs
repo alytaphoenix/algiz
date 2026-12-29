@@ -45,6 +45,11 @@ extern "C" fn handle_signal(_sig: i32) {
 
 fn main() {
     let started = Instant::now();
+    // Sane default umask: launchd may hand the daemon a restrictive umask,
+    // which made git/cp create 0744 directories during worktree
+    // materialization (no group/other execute — breaking traversal).
+    // SAFETY: single-threaded at this point; umask is process-wide.
+    unsafe { libc::umask(0o022) };
     let logger = Logger::new();
     logger.setup();
 

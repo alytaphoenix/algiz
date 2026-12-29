@@ -21,6 +21,7 @@
 //!   change (fail closed).
 
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -73,12 +74,34 @@ impl WorktreeManager {
                     "worktree: {} already present — keeping (persists across activations)",
                     target.display()
                 ));
-                done.push(entry.dest.clone());
-                continue;
+            } else {
+                match entry.mode {
+                    WorktreeMode::Copy => self.copy_entry(entry, &target, uid, gid)?,
+                    WorktreeMode::Worktree => {
+                        self.worktree_entry(profile, entry, &target, uid, gid)?
+                    }
+                }
             }
-            match entry.mode {
-                WorktreeMode::Copy => self.copy_entry(entry, &target, uid, gid)?,
-                WorktreeMode::Worktree => self.worktree_entry(profile, entry, &target, uid, gid)?,
+            // Normalize modes and re-assert ownership on every activation:
+            // heals trees created under a restrictive daemon umask (0744
+            // dirs blocked owner traversal) and keeps targets service-owned.
+            // Never follows symlinks (fsutil helpers are link-safe).
+            Self::normalize_modes(&target);
+            fsutil::chown_recursive(&target, uid, gid);
+            if entry.mode == WorktreeMode::Worktree {
+                // The shared admin dir lives in the source repo; git created
+                // it under the daemon umask, so normalize its modes too and
+                // re-assert the source owner's ownership.
+                let git_dir = Path::new(&entry.source).join(".git");
+                let admin_parent = git_dir.join("worktrees");
+                let admin = admin_parent.join(&entry.dest);
+                if admin.exists() {
+                    Self::normalize_modes(&admin);
+                    if let Ok(m) = std::fs::metadata(&entry.source) {
+                        fsutil::chown_recursive(&admin, m.uid(), m.gid());
+                    }
+                    let _ = fsutil::chmod(&admin_parent.to_string_lossy(), 0o755);
+                }
             }
             done.push(entry.dest.clone());
         }
@@ -207,7 +230,31 @@ impl WorktreeManager {
         Ok(())
     }
 
-    /// Run git with the child's uid/gid dropped to the given ids (the
+    /// Normalize modes after materialization: directories 0755, files keep
+/// their execute bits (0644 | exec). Never follows symlinks. Heals trees
+/// created under a restrictive daemon umask (0744 dirs have no group/
+/// other execute, which blocked owner-uid git traversal in the field).
+fn normalize_modes(root: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(root) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_dir() {
+        let _ = fsutil::chmod(&root.to_string_lossy(), 0o755);
+        if let Ok(entries) = std::fs::read_dir(root) {
+            for entry in entries.flatten() {
+                Self::normalize_modes(&entry.path());
+            }
+        }
+    } else {
+        let mode = meta.permissions().mode() & 0o777;
+        let _ = fsutil::chmod(&root.to_string_lossy(), 0o644 | (mode & 0o111));
+    }
+}
+
+/// Run git with the child's uid/gid dropped to the given ids (the
     /// daemon is root; dropping avoids root-owned files in user repos and
     /// satisfies git's safe.directory ownership check). Hooks are disabled
     /// via command-scoped core.hooksPath so a repo's hook scripts never
@@ -477,6 +524,10 @@ impl WorktreeManager {
     /// before a profile is deleted (the sandbox tree itself is preserved
     /// and chowned to root by the caller). Best effort: failures are
     /// logged, not fatal — this is hygiene, not enforcement.
+    ///
+    /// Runs as root with a command-scoped safe.directory: the target tree
+    /// is service-owned, so the source owner could not delete its files.
+    /// remove/prune only delete; hooks are disabled in git_as.
     pub fn cleanup(&self, profile: &Profile) {
         for entry in &profile.worktree.repos {
             if entry.mode != WorktreeMode::Worktree {
@@ -486,15 +537,13 @@ impl WorktreeManager {
             if !target.exists() {
                 continue;
             }
-            let source = Path::new(&entry.source);
-            let Ok(meta) = std::fs::metadata(source) else {
-                continue;
-            };
             let target_str = target.to_string_lossy().into_owned();
             let result = self.git_as(
-                meta.uid(),
-                meta.gid(),
+                0,
+                0,
                 &[
+                    "-c",
+                    "safe.directory=*",
                     "-C",
                     &entry.source,
                     "worktree",
@@ -522,9 +571,18 @@ impl WorktreeManager {
             if entry.mode != WorktreeMode::Worktree {
                 continue;
             }
-            if let Ok(meta) = std::fs::metadata(&entry.source) {
-                let _ = self.git_as(meta.uid(), meta.gid(), &["-C", &entry.source, "worktree", "prune"]);
-            }
+            let _ = self.git_as(
+                0,
+                0,
+                &[
+                    "-c",
+                    "safe.directory=*",
+                    "-C",
+                    &entry.source,
+                    "worktree",
+                    "prune",
+                ],
+            );
         }
     }
 }
