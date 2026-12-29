@@ -135,13 +135,6 @@ impl SandboxManager {
         Ok(json!({ "name": name, "report": report }))
     }
 
-    /// `agent.install-pi` — install the root-owned pi agent copy from an
-    /// npm prefix (owner/root peer, audit-logged by the command handler).
-    pub fn install_pi_agent(&self, prefix: &str) -> Result<Value, String> {
-        let report = crate::agent::install_pi(&self.logger, prefix)?;
-        Ok(json!({ "prefix": prefix, "report": report }))
-    }
-
     /// Status JSON in the CLI contract shape: {name, on, pfEnabled,
     /// anchorLoaded, rules}.
     fn status_payload(&self, name: &str, on: bool) -> Result<Value, String> {

@@ -14,17 +14,16 @@
 //!   prefix → Spotlight (mdfind). First verified wins.
 //! - Install is an explicit subcommand, never automatic on launch:
 //!   `algiz agent install opencode` (brew) and `algiz agent install pi`
-//!   (npm install -g, then the root-owned copy via the owner-authed
-//!   `agent.install-pi` daemon command — no sudo needed).
+//!   (npm install -g into a world-executable, user-writable prefix such
+//!   as /opt/homebrew — node-based agents must be reachable by the
+//!   service uid, and copying node binaries is unsound: Homebrew's node
+//!   is dylib-linked against its original rpath, a field finding).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use algiz_core::client::call;
-use algiz_core::paths;
 use algiz_core::profile::{AgentKind, pi_package_name_matches, version_output_matches};
-use algiz_core::protocol::Request;
 
 use crate::commands::fail;
 
@@ -216,6 +215,29 @@ fn find_tool(tool: &str) -> Option<String> {
     None
 }
 
+/// First prefix that is both world-executable (reachable by the service
+/// uid) and writable by the invoking user. Node-based agents must live
+/// at such a prefix — home-dir installs are unreachable from the jail,
+/// and copying node binaries is unsound (dylib rpaths).
+fn reachable_writable_prefix() -> Option<String> {
+    for prefix in ["/opt/homebrew", "/usr/local"] {
+        let p = Path::new(prefix);
+        if reachable_by_service_uid(p).is_err() {
+            continue;
+        }
+        let bin = p.join("bin");
+        if std::fs::create_dir_all(&bin).is_err() {
+            continue;
+        }
+        let probe = bin.join(".algiz-write-test");
+        if std::fs::write(&probe, b"").is_ok() {
+            let _ = std::fs::remove_file(&probe);
+            return Some(prefix.to_string());
+        }
+    }
+    None
+}
+
 fn parse_kind(name: &str) -> Result<AgentKind, std::process::ExitCode> {
     AgentKind::from_name(name).ok_or_else(|| {
         fail(&format!(
@@ -245,8 +267,9 @@ pub fn cmd_agent_find(name: &str) -> std::process::ExitCode {
 }
 
 /// `algiz agent install <name>` — explicit install handling.
-/// opencode: brew install. pi: npm install -g, then the root-owned copy
-/// via the owner-authed agent.install-pi daemon command (no sudo).
+/// opencode: brew install. pi: npm install -g into a world-executable,
+/// user-writable prefix (no root copy — node binaries are dylib-linked
+/// and copying them is unsound).
 pub fn cmd_agent_install(name: &str) -> std::process::ExitCode {
     let kind = match parse_kind(name) {
         Ok(k) => k,
@@ -273,38 +296,20 @@ pub fn cmd_agent_install(name: &str) -> std::process::ExitCode {
         }
         AgentKind::Pi => {
             let Some(npm) = find_tool("npm") else {
-                return fail("npm not found — install Node.js first, then: npm install -g --ignore-scripts @earendil-works/pi-coding-agent");
+                return fail("npm not found — install Node.js first, then install pi at a world-executable prefix");
+            };
+            let Some(prefix) = reachable_writable_prefix() else {
+                return fail("no world-executable writable prefix found (/opt/homebrew, /usr/local) — install manually: sudo npm install -g --prefix /usr/local --ignore-scripts @earendil-works/pi-coding-agent");
             };
             let package = kind.npm_package().unwrap_or("@earendil-works/pi-coding-agent");
-            println!("installing {package} via npm…");
+            println!("installing {package} via npm into {prefix} (world-executable, jail-reachable)…");
             let status = Command::new(&npm)
-                .args(["install", "-g", "--ignore-scripts", package])
+                .args(["install", "-g", "--prefix", &prefix, "--ignore-scripts", package])
                 .status();
             match status {
                 Ok(s) if s.success() => {}
                 Ok(s) => return fail(&format!("npm install exited {s}")),
                 Err(e) => return fail(&format!("could not run npm: {e}")),
-            }
-            // Root-owned copy into /Library/Algiz/agents/pi (the jail
-            // cannot reach home-dir installs behind a 0750 home).
-            let Some((stdout, 0)) = run_capture(&npm, &["prefix", "-g"], FIND_TIMEOUT) else {
-                return fail("could not determine npm global prefix");
-            };
-            let prefix = stdout.trim().to_string();
-            println!("copying pi into /Library/Algiz/agents/pi (root-owned)…");
-            match call(
-                paths::CONTROL_SOCK,
-                &Request::AgentInstallPi { prefix: prefix.clone() },
-                Duration::from_secs(120),
-            ) {
-                Ok(data) => {
-                    if let Some(report) = data["report"].as_array() {
-                        for line in report.iter().filter_map(|l| l.as_str()) {
-                            println!("  {line}");
-                        }
-                    }
-                }
-                Err(e) => return fail(&format!("agent.install-pi failed: {e}")),
             }
         }
     }
@@ -315,28 +320,5 @@ pub fn cmd_agent_install(name: &str) -> std::process::ExitCode {
             std::process::ExitCode::SUCCESS
         }
         None => fail(&format!("{name} install completed but verification failed — run: algiz agent find {name}")),
-    }
-}
-
-/// `algiz agent install-pi <prefix>` — make the root-owned pi copy from
-/// an existing npm prefix directly (owner-authed daemon command).
-pub fn cmd_agent_install_pi(prefix: &str) -> std::process::ExitCode {
-    match call(
-        paths::CONTROL_SOCK,
-        &Request::AgentInstallPi {
-            prefix: prefix.to_string(),
-        },
-        Duration::from_secs(120),
-    ) {
-        Ok(data) => {
-            if let Some(report) = data["report"].as_array() {
-                for line in report.iter().filter_map(|l| l.as_str()) {
-                    println!("  {line}");
-                }
-            }
-            println!("pi installed at /Library/Algiz/agents/pi/pi");
-            std::process::ExitCode::SUCCESS
-        }
-        Err(e) => fail(&e),
     }
 }

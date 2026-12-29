@@ -201,10 +201,12 @@ pub struct WorktreeStatusInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentKind {
-    /// pi (pi.dev) — node-based coding agent. The binary must be the
-    /// root-owned copy install.sh makes at /Library/Algiz/agents/pi/pi
-    /// (the upstream install usually lives behind a 0700 home dir, which
-    /// the service uid cannot traverse).
+    /// pi (pi.dev) — node-based coding agent. Must be installed at a
+    /// world-executable prefix (/opt/homebrew, /usr/local) so the service
+    /// uid can reach it — verification enforces this (home-dir installs
+    /// behind 0750 are rejected). The launcher's fixed PATH includes
+    /// /opt/homebrew/bin and /usr/local/bin, so `#!/usr/bin/env node`
+    /// shebangs resolve inside the jail.
     Pi,
     /// opencode (opencode.ai) — single binary, usually Homebrew.
     Opencode,
@@ -240,7 +242,7 @@ impl AgentKind {
     /// `[agent] binary` override wins over these.
     pub fn binary_candidates(&self) -> &'static [&'static str] {
         match self {
-            AgentKind::Pi => &["/Library/Algiz/agents/pi/pi"],
+            AgentKind::Pi => &["/opt/homebrew/bin/pi", "/usr/local/bin/pi"],
             AgentKind::Opencode => &["/opt/homebrew/bin/opencode", "/usr/local/bin/opencode"],
         }
     }
@@ -991,7 +993,7 @@ branch = "algiz-sandbox"
         // binary candidates and provision paths change only deliberately.
         assert_eq!(
             AgentKind::Pi.binary_candidates(),
-            &["/Library/Algiz/agents/pi/pi"]
+            &["/opt/homebrew/bin/pi", "/usr/local/bin/pi"]
         );
         assert_eq!(AgentKind::Pi.provision_paths(), &[".pi/agent"]);
         assert!(AgentKind::Opencode

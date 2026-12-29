@@ -46,12 +46,6 @@ pub enum Request {
     /// audit-logged — never automatic).
     #[serde(rename = "agent.provision")]
     AgentProvision { name: String },
-    /// Install the root-owned pi agent copy from an npm prefix
-    /// (owner/root peer, audit-logged): copies <prefix>/bin/node and
-    /// <prefix>/lib/node_modules/@earendil-works/pi-coding-agent into
-    /// /Library/Algiz/agents/pi. Used by `algiz agent install pi`.
-    #[serde(rename = "agent.install-pi")]
-    AgentInstallPi { prefix: String },
 }
 
 impl Request {
@@ -154,12 +148,6 @@ mod tests {
         assert_eq!(
             parse_request("{\"cmd\":\"agent.provision\",\"name\":\"x\"}").unwrap(),
             Request::AgentProvision { name: "x".into() }
-        );
-        assert_eq!(
-            parse_request("{\"cmd\":\"agent.install-pi\",\"prefix\":\"/opt/npm\"}").unwrap(),
-            Request::AgentInstallPi {
-                prefix: "/opt/npm".into()
-            }
         );
         assert!(Request::WorktreeExport {
             name: "x".into(),

@@ -37,7 +37,6 @@ commands:
   sandbox <name> agent provision  copy agent config + credentials into the sandbox home
   agent find <pi|opencode>      find + verify an agent binary on disk
   agent install <pi|opencode>   install an agent (brew / npm + root copy)
-  agent install-pi <prefix>     make the root-owned pi copy from a prefix
   sandbox <name> worktree export -m <msg> [--into <branch>]
                               commit the sandbox's changes and publish them on a
                               host repo branch (explicit, owner-authorized)
@@ -140,11 +139,7 @@ fn main() -> ExitCode {
                 Some(name) => agent::cmd_agent_install(name),
                 None => usage_err("usage: algiz agent install <pi|opencode>"),
             },
-            Some("install-pi") => match rest.get(1) {
-                Some(prefix) => agent::cmd_agent_install_pi(prefix),
-                None => usage_err("usage: algiz agent install-pi <npm-prefix>"),
-            },
-            _ => usage_err("usage: algiz agent find|install <pi|opencode> | install-pi <prefix>"),
+            _ => usage_err("usage: algiz agent find|install <pi|opencode>"),
         },
         "logs" => {
             let mut list = false;
