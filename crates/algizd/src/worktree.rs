@@ -7,6 +7,15 @@
 //!   host — export is an explicit operator action.
 //! - `mode = "copy"`: full isolated `cp -R` (also for plain data dirs),
 //!   then chowned to the service account.
+//! - `mode = "clone"`: `git clone --local` run **as the source repo's
+//!   owner uid** (the service account cannot traverse a home-directory
+//!   source), then chowned to the service account. Object files are
+//!   hardlinks shared with the source repo — recursive chown/chmod skip
+//!   multiply-linked files (fsutil) so the source repo is never
+//!   re-owned through them; they stay owner-owned mode 444, readable by
+//!   the service account. The clone's own `.git` is fully service-owned,
+//!   so git works fully inside the jail. Export commits inside the
+//!   sandbox as the service account, then fetches into the host repo.
 //! - `mode = "worktree"`: `git worktree add` run **as the source repo's
 //!   owner uid** (so no root-owned files appear in the user's repo and
 //!   git's safe.directory check passes), then the target is chowned to
@@ -77,6 +86,7 @@ impl WorktreeManager {
             } else {
                 match entry.mode {
                     WorktreeMode::Copy => self.copy_entry(entry, &target, uid, gid)?,
+                    WorktreeMode::Clone => self.clone_entry(entry, &target, uid, gid)?,
                     WorktreeMode::Worktree => {
                         self.worktree_entry(profile, entry, &target, uid, gid)?
                     }
@@ -152,6 +162,62 @@ impl WorktreeManager {
         fsutil::chown_recursive(target, uid, gid);
         self.logger
             .daemon(&format!("worktree: copied {} (mode copy)", entry.dest));
+        Ok(())
+    }
+
+    /// Git clone --local: run git as the source repo's owner (the service
+    /// account cannot traverse a home-directory source), then the
+    /// unconditional chown in materialize re-owns the tree to the service
+    /// account. Object files are hardlinks into the source repo's object
+    /// store: fsutil::chown_recursive skips multiply-linked files, so
+    /// those stay owned by the source owner at mode 444 (readable by the
+    /// service account) and the source repo is never re-owned through
+    /// them. Everything else — the clone's own refs, index, config,
+    /// working tree — becomes service-owned, so git works fully inside
+    /// the jail. The clone is independent: deleting the profile or the
+    /// source repo leaves the sandbox copy usable (objects persist via
+    /// the hardlinks).
+    fn clone_entry(
+        &self,
+        entry: &WorktreeEntry,
+        target: &Path,
+        uid: u32,
+        gid: u32,
+    ) -> Result<(), String> {
+        let source = Path::new(&entry.source);
+        if !source.join(".git").exists() {
+            return Err(format!(
+                "worktree source {} is not a git repository (no .git); \\
+                 use mode \"copy\" for plain directories",
+                entry.source
+            ));
+        }
+        let meta = std::fs::metadata(source)
+            .map_err(|e| format!("worktree source {}: {e}", entry.source))?;
+        let (src_uid, src_gid) = (meta.uid(), meta.gid());
+        let target_str = target.to_string_lossy().into_owned();
+
+        self.logger.daemon(&format!(
+            "worktree: git clone --local {} -> {} (as uid {src_uid})",
+            entry.source,
+            target.display()
+        ));
+        let result = self.git_as_timeout(
+            src_uid,
+            src_gid,
+            &["clone", "--local", &entry.source, &target_str],
+            COPY_TIMEOUT,
+        );
+        if !result.success() {
+            return Err(format!(
+                "worktree clone of {} failed: {}",
+                entry.source,
+                result.error_output()
+            ));
+        }
+        fsutil::chown_recursive(target, uid, gid);
+        self.logger
+            .daemon(&format!("worktree: cloned {} (mode clone)", entry.dest));
         Ok(())
     }
 
@@ -234,11 +300,17 @@ impl WorktreeManager {
 /// their execute bits (0644 | exec). Never follows symlinks. Heals trees
 /// created under a restrictive daemon umask (0744 dirs have no group/
 /// other execute, which blocked owner-uid git traversal in the field).
+/// Regular files with more than one hard link are skipped: chmod on a
+/// shared inode would change the mode of every link, including the
+/// source repo's object files hardlinked into a mode-"clone" target.
 fn normalize_modes(root: &Path) {
     let Ok(meta) = std::fs::symlink_metadata(root) else {
         return;
     };
     if meta.file_type().is_symlink() {
+        return;
+    }
+    if !meta.is_dir() && meta.nlink() > 1 {
         return;
     }
     if meta.is_dir() {
@@ -260,6 +332,16 @@ fn normalize_modes(root: &Path) {
     /// via command-scoped core.hooksPath so a repo's hook scripts never
     /// run with daemon-invoked privileges.
     fn git_as(&self, uid: u32, gid: u32, args: &[&str]) -> ProcessResult {
+        self.git_as_timeout(uid, gid, args, GIT_TIMEOUT)
+    }
+
+    fn git_as_timeout(
+        &self,
+        uid: u32,
+        gid: u32,
+        args: &[&str],
+        timeout: Duration,
+    ) -> ProcessResult {
         use std::os::unix::process::CommandExt;
         let mut command = Command::new(GIT);
         command
@@ -272,7 +354,7 @@ fn normalize_modes(root: &Path) {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         command.env("GIT_TERMINAL_PROMPT", "0");
-        process::run_command(command, Some(GIT_TIMEOUT))
+        process::run_command(command, Some(timeout))
     }
 
     /// `.gitconfig` in the sandbox home so git running as the service
@@ -311,6 +393,11 @@ fn normalize_modes(root: &Path) {
     /// - copy mode: the commit is made inside the isolated copy as the
     ///   service account (it owns that repo), then fetched into the host
     ///   repo as the source's owner under `algiz/<profile>/<dest>`.
+    /// - clone mode: same as copy mode — the clone's own .git is fully
+    ///   service-owned, so the commit is made inside the sandbox as the
+    ///   service account and fetched into the host repo under
+    ///   `algiz/<profile>/<dest>`. (Hardlinked object files stay owned by
+    ///   the source owner; the fetch reads them as the owner.)
     /// - `into` optionally fast-forwards a host branch to the exported
     ///   ref (fetch ref-update, working tree untouched); non-FF is
     ///   reported with the manual merge command instead of forced.
@@ -424,8 +511,8 @@ fn normalize_modes(root: &Path) {
                     }
                     branch
                 }
-                WorktreeMode::Copy => {
-                    // Commit inside the isolated copy as the service
+                WorktreeMode::Copy | WorktreeMode::Clone => {
+                    // Commit inside the isolated copy/clone as the service
                     // account (it owns that repo), with the owner's
                     // identity passed explicitly.
                     let status = self.git_as(uid, gid, &["-C", &target_str, "status", "--porcelain"]);

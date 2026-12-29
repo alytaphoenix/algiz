@@ -473,6 +473,7 @@ pub fn cmd_sandbox_worktree_list(name: &str) -> ExitCode {
         let mode = match e.mode {
             algiz_core::profile::WorktreeMode::Worktree => "worktree",
             algiz_core::profile::WorktreeMode::Copy => "copy",
+            algiz_core::profile::WorktreeMode::Clone => "clone",
         };
         let branch = e.branch.as_deref().unwrap_or("-");
         println!("  {} ({mode})", e.dest);

@@ -5,6 +5,7 @@
 use std::ffi::CString;
 use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -121,12 +122,22 @@ pub fn write_file_atomic(
 /// implementation followed them and would have chowned host files (e.g.
 /// ~/.ssh keys) on profile delete. Links are chowned themselves via
 /// lchown; their targets are never touched.
+///
+/// SECURITY: regular files with more than one hard link are skipped.
+/// Hard links share an inode, so chowning one link chowns them all — a
+/// `git clone --local` target hardlinks the source repo's object files,
+/// and chowning those would silently re-own the SOURCE repo's objects.
+/// (Directories always report nlink >= 2, so the skip applies only to
+/// non-directories.)
 pub fn chown_recursive(root: &Path, uid: u32, gid: u32) {
     let Ok(meta) = fs::symlink_metadata(root) else {
         return;
     };
     if meta.file_type().is_symlink() {
         let _ = lchown(&root.to_string_lossy(), uid, gid);
+        return;
+    }
+    if !meta.is_dir() && meta.nlink() > 1 {
         return;
     }
     let _ = chown(&root.to_string_lossy(), uid, gid);
@@ -142,12 +153,19 @@ pub fn chown_recursive(root: &Path, uid: u32, gid: u32) {
 /// Recursively chmod directories and files under a root (data-dir mode
 /// policy: dirs get dir_mode, files get file_mode). Never follows
 /// symlinks — symlink permissions are not meaningful on macOS and
-/// following them could chmod host files outside the tree.
+/// following them could chmod host files outside the tree. Regular files
+/// with more than one hard link are skipped for the same reason as
+/// chown_recursive: chmod on a shared inode would change the mode of
+/// every link, including files in a source repo reached via
+/// `git clone --local`.
 pub fn chmod_recursive(root: &Path, dir_mode: u32, file_mode: u32) {
     let Ok(meta) = fs::symlink_metadata(root) else {
         return;
     };
     if meta.file_type().is_symlink() {
+        return;
+    }
+    if !meta.is_dir() && meta.nlink() > 1 {
         return;
     }
     if meta.is_dir() {

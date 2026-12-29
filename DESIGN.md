@@ -98,7 +98,9 @@ teardown = "/Library/Algiz/profiles/research-agent/teardown.sh"
 [[worktree.repos]]
 # Materialized into <sandbox>/work/<dest> when the sandbox activates.
 # mode "worktree": git worktree add (shares the source's .git — see
-# SECURITY.md); mode "copy": full isolated copy (also for plain data dirs).
+# SECURITY.md); mode "clone": git clone --local (hardlinked objects,
+# independent service-owned .git — git works fully inside the jail);
+# mode "copy": full isolated copy (also for plain data dirs).
 source = "/Users/you/repos/my-agent"
 dest   = "my-agent"
 mode   = "worktree"
@@ -126,14 +128,16 @@ Declared per profile (`[[worktree.repos]]`), materialized by the daemon into `/v
 
 - **Direction is host → sandbox only, unless the operator explicitly exports.** Changes made inside are never auto-synced back; publishing happens only through `algiz sandbox <name> worktree export -m <msg> [--into <branch>]` (owner-authorized control command, audit-logged).
 - **`mode = "copy"`**: `cp -R` as root, then the tree is chowned to the service account — a full isolated work area, also used for plain data directories.
-- **`mode = "worktree"`**: `git worktree add` run **as the source repo's owner uid/gid** (taken from the source directory metadata) so the user's repo never gains root-owned files and git's safe.directory check passes; the branch (default `algiz/<profile-name>`) is created at HEAD if missing. The target tree is then chowned to the service account. The sandbox shares the source repo's object store and refs — see SECURITY.md.
+- **`mode = "clone"`**: `git clone --local` run **as the source repo's owner uid/gid** (the service account cannot traverse a home-directory source), then chowned to the service account. Object files are **hardlinks** into the source repo's object store — space-efficient like worktree mode — but the clone's own `.git` (refs, index, config, working tree) is fully service-owned and independent, so **git works fully inside the jail** (status, diff, log, commit). Recursive chown/chmod **skip multiply-linked regular files** (fsutil), so the hardlinked objects stay owned by the source owner at mode 444 (readable by the service account) and the source repo is never re-owned or re-moded through them. Export behaves like copy mode (below).
+- **`mode = "worktree"`**: `git worktree add` run **as the source repo's owner uid/gid** (taken from the source directory metadata) so the user's repo never gains root-owned files and git's safe.directory check passes; the branch (default `algiz/<profile-name>`) is created at HEAD if missing. The target tree is then chowned to the service account. The sandbox shares the source repo's object store and refs — see SECURITY.md. **Field finding:** the shared gitdir lives under the source repo's path, so when the source is under a home directory the service account cannot traverse (the common case — macOS home dirs are typically 0750), *no* git command inside the jail can reach it, safe.directory notwithstanding; export does all the git work from the daemon side. Use `mode = "clone"` when the sandboxed agent needs git inside the jail.
 - A `.gitconfig` with `safe.directory` entries (target + source) is written into the sandbox home so git running as the service account trusts the materialized worktrees; it affects nothing outside the jail.
 - The `work/` dir is owned by the algiz owner (0755): the owner materializes targets via owner-uid git through plain owner permissions; service accounts get traverse-only access (r-x for other) and cannot create or rename entries; targets inside are chowned to the service account. Daemon git invocations disable hooks (`core.hooksPath=/dev/null`).
 - On profile delete, worktree-mode targets are detached from their source repos (`git worktree remove --force` + `prune`, best effort, logged) before the tree is chowned to root.
 - `algiz sandbox <name> worktree list` shows each entry's mode, branch, source, target, and materialized state (read-only; presence/size computed client-side).
 - **Export** (`worktree.export` protocol command, owner/root peer only): commits the sandbox's changes and publishes them on a host repo branch so the work can be merged at release time:
-  - *worktree mode*: the commit is made **as the source repo's owner** (command-scoped `safe.directory` for the service-owned worktree files, owner's git identity) and lands directly on the worktree branch in the shared repo — already visible on the host. Sandboxed git *read* operations work via the pre-written safe.directory; sandboxed *commits* are expected to fail on the shared gitdir's permissions, which is why export does the committing.
+  - *worktree mode*: the commit is made **as the source repo's owner** (command-scoped `safe.directory` for the service-owned worktree files, owner's git identity) and lands directly on the worktree branch in the shared repo — already visible on the host. Export first normalizes the target's modes (the jail's restrictive umask leaves sandboxed-created files 0600 service-owned, unreadable by the owner-uid git).
   - *copy mode*: the commit is made inside the isolated copy **as the service account** (it owns that repo) with the owner's identity passed via `-c`, then fetched into the host repo as the source's owner under `algiz/<profile>/<dest>`.
+  - *clone mode*: same as copy mode — the commit is made inside the sandbox clone as the service account (its `.git` is fully service-owned), then fetched into the host repo under `algiz/<profile>/<dest>`. The fetch runs as the source owner and reads the hardlinked objects (owner-owned, mode 444) directly.
   - `--into <branch>` additionally fast-forwards that host branch to the exported ref (fetch ref-update; the working tree is never touched). Non-fast-forward is reported with the manual `git merge` command rather than forced.
 
 ## Service accounts

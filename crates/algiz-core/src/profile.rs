@@ -131,8 +131,10 @@ pub struct Scripts {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Worktree {
     /// `[[worktree.repos]]` entries. `mode = "worktree"` git-worktrees a
-    /// repo (shares the source's .git); `mode = "copy"` makes a full
-    /// isolated copy (also used for plain data directories).
+    /// repo (shares the source's .git); `mode = "clone"` makes a
+    /// hardlinked but independent service-owned clone (git works fully
+    /// inside the jail); `mode = "copy"` makes a full isolated copy
+    /// (also used for plain data directories).
     #[serde(default)]
     pub repos: Vec<WorktreeEntry>,
 }
@@ -157,9 +159,22 @@ pub struct WorktreeEntry {
 pub enum WorktreeMode {
     /// `git worktree add` — fast, space-efficient, but the sandbox shares
     /// the source repo's object store and refs (documented in SECURITY.md).
+    /// The shared gitdir lives under the source repo, so git inside the
+    /// jail cannot reach it when the source is under a home directory the
+    /// service account cannot traverse (the common case) — export does
+    /// the committing from the daemon side.
     Worktree,
     /// Full isolated copy — no shared state with the host.
     Copy,
+    /// `git clone --local` — hardlinked object store (space-efficient,
+    /// like worktree mode) but a fully independent, service-owned `.git`
+    /// inside the sandbox, so git works fully inside the jail. Hardlinked
+    /// object files stay owned by the source repo's owner (recursive
+    /// chown/chmod skip multiply-linked files — see fsutil); they are
+    /// mode 444 and readable by the service account. Export commits
+    /// inside the sandbox as the service account, then fetches the branch
+    /// into the host repo under `algiz/<profile>/<dest>`.
+    Clone,
 }
 
 /// Pure per-entry status for the CLI (presence/size are I/O added by the
@@ -479,7 +494,7 @@ fn validate_worktree(profile: &Profile, errors: &mut Vec<String>) {
         }
         seen.push(&entry.dest);
         // Branch is only meaningful for worktree mode.
-        if entry.mode == WorktreeMode::Copy && entry.branch.is_some() {
+        if entry.mode != WorktreeMode::Worktree && entry.branch.is_some() {
             errors.push(format!(
                 "{what}.branch: only valid with mode \"worktree\""
             ));
@@ -709,6 +724,17 @@ branch = "algiz-sandbox"
     }
 
     #[test]
+    fn worktree_clone_mode_without_branch_validates() {
+        let toml = worktree_toml("").replace("mode = \"worktree\"", "mode = \"clone\"").replace(
+            "branch = \"algiz-sandbox\"\n",
+            "",
+        );
+        let p = Profile::parse(&toml).unwrap();
+        assert_eq!(p.worktree.repos[0].mode, WorktreeMode::Clone);
+        assert!(validate(&p).is_ok());
+    }
+
+    #[test]
     fn worktree_rejects_bad_sources_dests_branches() {
         // Relative source.
         let mut p = Profile::parse(&worktree_toml("")).unwrap();
@@ -728,6 +754,10 @@ branch = "algiz-sandbox"
         // Branch on copy mode.
         let mut p = Profile::parse(&worktree_toml("")).unwrap();
         p.worktree.repos[0].mode = WorktreeMode::Copy;
+        assert!(validate(&p).is_err());
+        // Branch on clone mode.
+        let mut p = Profile::parse(&worktree_toml("")).unwrap();
+        p.worktree.repos[0].mode = WorktreeMode::Clone;
         assert!(validate(&p).is_err());
         // Invalid branch names.
         for bad in ["-bad", "/bad", "bad/", "bad.", "a..b", "a b", "a~b", "a:b"] {
