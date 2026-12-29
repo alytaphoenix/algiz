@@ -54,17 +54,17 @@ impl WorktreeManager {
             return Ok(Vec::new());
         }
         let work_dir = paths::sandbox_subdir(&profile.name, "work");
-        // root:admin 0775 — the owner (admin group) can materialize targets
-        // via owner-uid git; service accounts get traverse-only access
-        // (r-x for other) and cannot create or rename entries. Targets
-        // inside are chowned to the service account. (Field lesson: an
-        // earlier root:root 0755 blocked owner-uid git from creating the
-        // worktree target — activation failed closed, correctly.)
-        let (dir_mode, dir_gid) = match fsutil::admin_gid() {
-            Some(g) => (0o775, g),
-            None => (0o755, 0),
-        };
-        fsutil::ensure_dir(&work_dir.to_string_lossy(), dir_mode, 0, dir_gid)?;
+        // Owned by the algiz owner (0755): the owner can materialize
+        // targets via owner-uid git through plain owner permissions — no
+        // dependence on supplementary group inheritance (CommandExt::uid/gid
+        // children keep only their primary group, a field-test lesson).
+        // Service accounts get traverse-only access (r-x for other) and
+        // cannot create or rename entries; targets inside are chowned to
+        // the service account.
+        let owner = crate::accounts::owner_uid()
+            .ok_or("worktree: /var/db/algiz/owner missing — cannot materialize")?;
+        let dir_gid = fsutil::admin_gid().unwrap_or(0);
+        fsutil::ensure_dir(&work_dir.to_string_lossy(), 0o755, owner, dir_gid)?;
         let mut done = Vec::new();
         for entry in &profile.worktree.repos {
             let target = work_dir.join(&entry.dest);
@@ -209,11 +209,15 @@ impl WorktreeManager {
 
     /// Run git with the child's uid/gid dropped to the given ids (the
     /// daemon is root; dropping avoids root-owned files in user repos and
-    /// satisfies git's safe.directory ownership check).
+    /// satisfies git's safe.directory ownership check). Hooks are disabled
+    /// via command-scoped core.hooksPath so a repo's hook scripts never
+    /// run with daemon-invoked privileges.
     fn git_as(&self, uid: u32, gid: u32, args: &[&str]) -> ProcessResult {
         use std::os::unix::process::CommandExt;
         let mut command = Command::new(GIT);
         command
+            .arg("-c")
+            .arg("core.hooksPath=/dev/null")
             .args(args)
             .uid(uid)
             .gid(gid)
