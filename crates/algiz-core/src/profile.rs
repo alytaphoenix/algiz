@@ -854,7 +854,7 @@ mode = "offline"
         format!(
             r#"{}
 [[worktree.repos]]
-source = "/Users/alytaphoenix/repos/demo"
+source = "/Users/you/repos/demo"
 dest = "demo"
 mode = "worktree"
 branch = "algiz-sandbox"

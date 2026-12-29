@@ -35,7 +35,7 @@ name = "opencode"
 mode = "allowlist"
 allow = [
   # Your LAN inference server (OpenAI-compatible). Replace with your host.
-  { host = "192.168.1.20", port = 8731, proto = "tcp" },
+  { host = "192.0.2.20", port = 8731, proto = "tcp" },
 ]
 
 [[worktree.repos]]
