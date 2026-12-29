@@ -4,6 +4,7 @@
 //! check is the boundary). `_probe` is the hidden enforcement-matrix
 //! probe the daemon spawns as the service user via sudo.
 
+mod agent;
 mod commands;
 mod probe;
 
@@ -34,6 +35,9 @@ commands:
   sandbox <name> worktree list    show declared worktree entries + materialized state
   sandbox <name> agent [-- args]  launch the profile's known agent inside the jail
   sandbox <name> agent provision  copy agent config + credentials into the sandbox home
+  agent find <pi|opencode>      find + verify an agent binary on disk
+  agent install <pi|opencode>   install an agent (brew / npm + root copy)
+  agent install-pi <prefix>     make the root-owned pi copy from a prefix
   sandbox <name> worktree export -m <msg> [--into <branch>]
                               commit the sandbox's changes and publish them on a
                               host repo branch (explicit, owner-authorized)
@@ -127,6 +131,21 @@ fn main() -> ExitCode {
                 ),
             }
         }
+        "agent" => match rest.first().map(String::as_str) {
+            Some("find") => match rest.get(1) {
+                Some(name) => agent::cmd_agent_find(name),
+                None => usage_err("usage: algiz agent find <pi|opencode>"),
+            },
+            Some("install") => match rest.get(1) {
+                Some(name) => agent::cmd_agent_install(name),
+                None => usage_err("usage: algiz agent install <pi|opencode>"),
+            },
+            Some("install-pi") => match rest.get(1) {
+                Some(prefix) => agent::cmd_agent_install_pi(prefix),
+                None => usage_err("usage: algiz agent install-pi <npm-prefix>"),
+            },
+            _ => usage_err("usage: algiz agent find|install <pi|opencode> | install-pi <prefix>"),
+        },
         "logs" => {
             let mut list = false;
             let mut file: Option<String> = None;

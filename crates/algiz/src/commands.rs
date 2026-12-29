@@ -29,7 +29,7 @@ fn control_call(request: &Request, timeout: Duration) -> Result<Value, String> {
     call(paths::CONTROL_SOCK, request, timeout)
 }
 
-fn fail(message: &str) -> ExitCode {
+pub(crate) fn fail(message: &str) -> ExitCode {
     eprintln!("algiz: {message}");
     ExitCode::FAILURE
 }
@@ -651,23 +651,27 @@ pub fn cmd_sandbox_agent(name: &str, args: &[String]) -> ExitCode {
             "profile {name} declares no [agent] section — add one (name = \"pi\" | \"opencode\")"
         ));
     };
+    // Resolution: explicit override (verified), else discovery
+    // (known candidates → standard roots → npm prefix → Spotlight,
+    // each verified). "Ensure we have the right agent."
     let binary = match &agent.binary {
-        Some(b) => b.clone(),
-        None => agent
-            .name
-            .binary_candidates()
-            .iter()
-            .find(|c| std::path::Path::new(c).exists())
-            .map(|c| c.to_string())
-            .unwrap_or_else(|| {
-                format!("__missing__:{}", agent.name.binary_candidates().join(","))
-            }),
+        Some(b) => {
+            if let Err(e) = crate::agent::verify_agent(agent.name, b) {
+                return fail(&format!("agent.binary override failed verification: {e}"));
+            }
+            b.clone()
+        }
+        None => match crate::agent::find_agent(agent.name) {
+            Some(b) => b,
+            None => {
+                return fail(&format!(
+                    "no verified {} binary found — run: algiz agent install {}",
+                    agent.name.binary_name(),
+                    agent.name.binary_name()
+                ))
+            }
+        },
     };
-    if let Some(candidates) = binary.strip_prefix("__missing__:") {
-        return fail(&format!(
-            "agent binary not found in known paths ({candidates}) — install it, pass [agent] binary = \"...\" in the profile, or re-run install.sh"
-        ));
-    }
     // Wrapper: <shell> -c 'exec <binary> "$@"' algiz-agent <args...>
     // "$@" forwards the user's arguments; algiz-agent becomes $0.
     let wrapper = format!("exec {} \"$@\"", shell_quote(&binary));

@@ -187,6 +187,7 @@ impl CommandHandler {
                 .sandboxes
                 .export_worktree(name, message, into.as_deref()),
             Request::AgentProvision { name } => self.ctx.sandboxes.provision_agent(name),
+            Request::AgentInstallPi { prefix } => self.ctx.sandboxes.install_pi_agent(prefix),
         }
     }
 }
@@ -204,6 +205,7 @@ fn cmd_name(request: &Request) -> &'static str {
         Request::SandboxExec { .. } => "sandbox.exec",
         Request::WorktreeExport { .. } => "worktree.export",
         Request::AgentProvision { .. } => "agent.provision",
+        Request::AgentInstallPi { .. } => "agent.install-pi",
     }
 }
 

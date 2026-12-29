@@ -211,6 +211,31 @@ pub enum AgentKind {
 }
 
 impl AgentKind {
+    /// Parse an agent name from the command line ("pi" / "opencode").
+    pub fn from_name(name: &str) -> Option<AgentKind> {
+        match name {
+            "pi" => Some(AgentKind::Pi),
+            "opencode" => Some(AgentKind::Opencode),
+            _ => None,
+        }
+    }
+
+    /// The binary's file name (for disk search).
+    pub fn binary_name(&self) -> &'static str {
+        match self {
+            AgentKind::Pi => "pi",
+            AgentKind::Opencode => "opencode",
+        }
+    }
+
+    /// The canonical npm package (node-distributed agents only).
+    pub fn npm_package(&self) -> Option<&'static str> {
+        match self {
+            AgentKind::Pi => Some("@earendil-works/pi-coding-agent"),
+            AgentKind::Opencode => None,
+        }
+    }
+
     /// Default binary search paths, in order. The profile's
     /// `[agent] binary` override wins over these.
     pub fn binary_candidates(&self) -> &'static [&'static str] {
@@ -264,6 +289,36 @@ pub struct AgentConfig {
 /// on. A profile with an `[agent]` section must use one of these as
 /// `program.binary` (the launcher still verifies it is root-owned).
 pub const AGENT_SHELLS: [&str; 3] = ["/bin/sh", "/bin/bash", "/bin/zsh"];
+
+/// Does a `--version` output look like a bare semantic version
+/// (e.g. pi prints "1.6.1" with no product name)?
+pub fn looks_like_version(output: &str) -> bool {
+    let t = output.trim().trim_start_matches('v');
+    !t.is_empty()
+        && t.contains('.')
+        && t.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && t.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Does a `--version` output identify the expected agent? opencode
+/// prints "opencode v2.0.20" (name-checkable); pi prints a bare version,
+/// so only the shape is checkable here — the CLI additionally verifies
+/// pi's package.json name when the binary resolves into a node package.
+pub fn version_output_matches(kind: AgentKind, output: &str) -> bool {
+    match kind {
+        AgentKind::Opencode => output.to_lowercase().contains("opencode"),
+        AgentKind::Pi => looks_like_version(output),
+    }
+}
+
+/// Does an npm package.json `name` field identify the pi coding agent?
+/// Accepts the canonical package and its legacy predecessor.
+pub fn pi_package_name_matches(name: &str) -> bool {
+    matches!(
+        name,
+        "@earendil-works/pi-coding-agent" | "@mariozechner/pi-coding-agent"
+    )
+}
 
 impl Profile {
     /// Parse a profile from TOML text.
@@ -951,5 +1006,36 @@ branch = "algiz-sandbox"
             &[".config/opencode/service.json"]
         );
         assert!(AgentKind::Pi.provision_exclusions().is_empty());
+    }
+
+    #[test]
+    fn agent_kind_helpers_are_stable() {
+        assert_eq!(AgentKind::from_name("pi"), Some(AgentKind::Pi));
+        assert_eq!(AgentKind::from_name("opencode"), Some(AgentKind::Opencode));
+        assert_eq!(AgentKind::from_name("claude"), None);
+        assert_eq!(AgentKind::Pi.binary_name(), "pi");
+        assert_eq!(AgentKind::Opencode.binary_name(), "opencode");
+        assert_eq!(
+            AgentKind::Pi.npm_package(),
+            Some("@earendil-works/pi-coding-agent")
+        );
+        assert_eq!(AgentKind::Opencode.npm_package(), None);
+    }
+
+    #[test]
+    fn version_output_matching() {
+        assert!(version_output_matches(AgentKind::Opencode, "opencode v2.0.20\n"));
+        assert!(!version_output_matches(AgentKind::Opencode, "1.6.1\n"));
+        assert!(version_output_matches(AgentKind::Pi, "1.6.1\n"));
+        assert!(version_output_matches(AgentKind::Pi, "v2.0.0"));
+        assert!(!version_output_matches(AgentKind::Pi, "opencode v2.0.20"));
+        assert!(!version_output_matches(AgentKind::Pi, "not a version"));
+        assert!(!version_output_matches(AgentKind::Pi, ""));
+        assert!(looks_like_version("0.0.1"));
+        assert!(!looks_like_version("1."));
+        assert!(!looks_like_version("1..2"));
+        assert!(pi_package_name_matches("@earendil-works/pi-coding-agent"));
+        assert!(pi_package_name_matches("@mariozechner/pi-coding-agent"));
+        assert!(!pi_package_name_matches("@earendil-works/other"));
     }
 }
