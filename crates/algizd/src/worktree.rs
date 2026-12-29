@@ -215,6 +215,26 @@ impl WorktreeManager {
                 result.error_output()
             ));
         }
+        // Give the clone the source repo's git identity (read as the
+        // owner) so commits made inside the jail are attributed to the
+        // owner instead of failing with "Please tell me who you are".
+        // Export passes -c user.name/email explicitly and overrides this.
+        let name_r = self.git_as(src_uid, src_gid, &["-C", &entry.source, "config", "user.name"]);
+        let email_r = self.git_as(src_uid, src_gid, &["-C", &entry.source, "config", "user.email"]);
+        if !name_r.stdout.trim().is_empty() {
+            let _ = self.git_as(
+                src_uid,
+                src_gid,
+                &["-C", &target_str, "config", "user.name", name_r.stdout.trim()],
+            );
+        }
+        if !email_r.stdout.trim().is_empty() {
+            let _ = self.git_as(
+                src_uid,
+                src_gid,
+                &["-C", &target_str, "config", "user.email", email_r.stdout.trim()],
+            );
+        }
         fsutil::chown_recursive(target, uid, gid);
         self.logger
             .daemon(&format!("worktree: cloned {} (mode clone)", entry.dest));
