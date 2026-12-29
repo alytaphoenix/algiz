@@ -1,0 +1,17 @@
+[package]
+name = "algiz"
+description = "Algiz user CLI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "algiz"
+path = "src/main.rs"
+
+[dependencies]
+algiz-core.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+libc.workspace = true

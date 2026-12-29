@@ -1,0 +1,4 @@
+# Add this line to /etc/pf.conf (install.sh does it idempotently between
+# "# BEGIN ALGIZ" / "# END ALGIZ" markers). The anchor must be declared in the
+# main ruleset before pfctl can load rules into it dynamically.
+anchor "com.algiz.sandboxes"

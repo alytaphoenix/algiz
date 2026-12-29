@@ -1,0 +1,17 @@
+[package]
+name = "algiz-tui"
+description = "Algiz terminal UI (ratatui), designed after Forseti's forseti-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "algiz-tui"
+path = "src/main.rs"
+
+[dependencies]
+algiz-core.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+serde_json.workspace = true

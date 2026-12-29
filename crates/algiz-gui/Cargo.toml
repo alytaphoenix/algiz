@@ -1,0 +1,16 @@
+[package]
+name = "algiz-gui"
+description = "Algiz desktop UI (iced), designed after Forseti's GUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "algiz-gui"
+path = "src/main.rs"
+
+[dependencies]
+algiz-core.workspace = true
+iced.workspace = true
+tokio.workspace = true

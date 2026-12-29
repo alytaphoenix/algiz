@@ -1,0 +1,23 @@
+# Offline inference — the Aegir pattern, generalized.
+#
+# No egress at all beyond loopback: model serving, telemetry, and phone-home
+# are all dropped. Brokered downloads (models, engines) are done by the root
+# daemon on the user's behalf, never by the sandboxed process.
+name = "offline-inference"
+description = "Offline inference engine — loopback only, no egress"
+
+[program]
+binary = "/Library/Algiz/apps/offline-inference/current/engine"
+argv0 = "engine"
+
+[environment]
+fixed = { HF_HUB_OFFLINE = "1", ENGINE_MODE = "serve" }
+passthrough_prefixes = ["HF_", "ENGINE_"]
+
+[network]
+mode = "offline"
+
+[directories]
+extra = [
+  { path = "/var/db/algiz/sandboxes/offline-inference/models", owner = "service", mode = "0700" },
+]

@@ -1,0 +1,30 @@
+# Research agent — allowlist egress.
+#
+# The sandboxed program may reach exactly the declared destinations and
+# loopback; everything else outbound is dropped by the fail-closed block.
+name = "research-agent"
+description = "Web research agent with allowlisted egress"
+
+[program]
+binary = "/Library/Algiz/apps/research-agent/current/agent"
+argv0 = "agent"
+
+[environment]
+fixed = { MYAPP_MODE = "production" }
+passthrough_prefixes = ["MYAPP_", "HF_"]
+
+[network]
+mode = "allowlist"
+allow = [
+  { host = "api.example.com", port = 443, proto = "tcp" },
+  { host = "192.0.2.10", port = 53, proto = "udp" },
+]
+
+[directories]
+extra = [
+  { path = "/var/db/algiz/sandboxes/research-agent/shared", owner = "service", mode = "0750" },
+]
+
+[scripts]
+setup = "/Library/Algiz/profiles/research-agent/setup.sh"
+teardown = "/Library/Algiz/profiles/research-agent/teardown.sh"

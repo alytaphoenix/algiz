@@ -1,0 +1,18 @@
+[package]
+name = "algizd"
+description = "Algiz root daemon (launchd com.algiz.daemon)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "algizd"
+path = "src/main.rs"
+
+[dependencies]
+algiz-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+time.workspace = true

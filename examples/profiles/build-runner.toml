@@ -1,0 +1,34 @@
+# Build runner — broad but scripted access.
+#
+# A CI-style build runner that needs package registries: allowlist mode with
+# several destinations, a shared work directory, and setup/teardown scripts
+# that prepare and clean the build environment (run by the root daemon).
+name = "build-runner"
+description = "CI build runner with registry access and scripted setup"
+
+[program]
+binary = "/Library/Algiz/apps/build-runner/current/runner"
+
+[environment]
+fixed = { CI = "1", BUILD_ENV = "algiz" }
+passthrough_prefixes = ["BUILD_", "CI_"]
+
+[network]
+mode = "allowlist"
+allow = [
+  { host = "registry.npmjs.org", port = 443, proto = "tcp" },
+  { host = "crates.io", port = 443, proto = "tcp" },
+  { host = "static.crates.io", port = 443, proto = "tcp" },
+  { host = "pypi.org", port = 443, proto = "tcp" },
+  { host = "files.pythonhosted.org", port = 443, proto = "tcp" },
+]
+
+[directories]
+extra = [
+  { path = "/var/db/algiz/sandboxes/build-runner/work", owner = "service", mode = "0700" },
+  { path = "/var/db/algiz/sandboxes/build-runner/cache", owner = "service", mode = "0700" },
+]
+
+[scripts]
+setup = "/Library/Algiz/profiles/build-runner/setup.sh"
+teardown = "/Library/Algiz/profiles/build-runner/teardown.sh"

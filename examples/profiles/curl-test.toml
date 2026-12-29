@@ -1,0 +1,20 @@
+# curl-test — real-program jail demo.
+#
+# Runs the system curl as the hidden service account inside the pf sandbox.
+# Demonstrates with a real program:
+#   - outside the jail:  curl https://example.com        -> 200
+#   - inside the jail:   algiz sandbox curl-test run -- -sS --connect-timeout 5 https://example.com
+#                        -> curl error 28 (connect timeout): egress blocked
+#                        (DNS still resolves via the mDNSResponder broker —
+#                        the documented [limitation] channel)
+#   - loopback inside:   with a local server on 127.0.0.1, sandboxed curl to
+#                        http://127.0.0.1:PORT/ succeeds (loopback pass)
+name = "curl-test"
+description = "Real-program jail demo: system curl inside the sandbox"
+
+[program]
+binary = "/usr/bin/curl"
+argv0 = "curl"
+
+[network]
+mode = "offline"
