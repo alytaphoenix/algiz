@@ -103,6 +103,38 @@ impl SandboxManager {
         Ok(json!({ "name": name, "report": report }))
     }
 
+    /// `agent.provision` — copy the known agent's config + credentials
+    /// from the owner's home into the sandbox home (explicit, owner-invoked,
+    /// audit-logged by the command handler). Works while active or
+    /// inactive; the sandbox tree persists either way.
+    pub fn provision_agent(&self, name: &str) -> Result<Value, String> {
+        let profile = self
+            .profiles
+            .load(name)
+            .map_err(|_| format!("profile {name} is not enacted"))?;
+        let (uid, gid) = {
+            let snap = self.state.snapshot();
+            match snap.active_sandboxes.iter().find(|r| r.name == name) {
+                Some(r) => (r.uid, r.gid),
+                None => {
+                    let user = service_user_name(name);
+                    let uid = self
+                        .accounts
+                        .lookup_uid(&user)
+                        .ok_or_else(|| format!("service account for {name} not found"))?;
+                    let gid = self.accounts.lookup_gid(&user).unwrap_or(uid);
+                    (uid, gid)
+                }
+            }
+        };
+        let report = crate::agent::provision(&self.logger, &profile, uid, gid)?;
+        self.logger.daemon(&format!(
+            "agent.provision: {name} — {} report line(s)",
+            report.len()
+        ));
+        Ok(json!({ "name": name, "report": report }))
+    }
+
     /// Status JSON in the CLI contract shape: {name, on, pfEnabled,
     /// anchorLoaded, rules}.
     fn status_payload(&self, name: &str, on: bool) -> Result<Value, String> {

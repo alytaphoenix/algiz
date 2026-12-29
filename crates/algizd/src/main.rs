@@ -6,6 +6,7 @@
 //! (write() returns EPIPE, which the response writer tolerates).
 
 mod accounts;
+mod agent;
 mod command_handler;
 mod context;
 mod fsutil;

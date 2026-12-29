@@ -186,6 +186,7 @@ impl CommandHandler {
                 .ctx
                 .sandboxes
                 .export_worktree(name, message, into.as_deref()),
+            Request::AgentProvision { name } => self.ctx.sandboxes.provision_agent(name),
         }
     }
 }
@@ -202,6 +203,7 @@ fn cmd_name(request: &Request) -> &'static str {
         Request::SandboxTest { .. } => "sandbox.test",
         Request::SandboxExec { .. } => "sandbox.exec",
         Request::WorktreeExport { .. } => "worktree.export",
+        Request::AgentProvision { .. } => "agent.provision",
     }
 }
 

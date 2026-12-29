@@ -13,6 +13,7 @@ Algiz generalizes the jail machinery of [Aegir](https://github.com/your/aegir) (
 - **Root daemon** (`algizd`): owns the pf anchor, both Unix sockets, the profile store, account lifecycle, and an audit log of every control command with the peer uid.
 - **TUI + GUI** in Forseti's design language (ratatui + iced), and a CLI — all talking to the same sockets.
 - **Worktree management**: declare repos/data in the profile (`[[worktree.repos]]`); the daemon materializes them into the sandbox on activation — as a git worktree, a hardlinked clone (git works fully inside the jail), or a full isolated copy — host → sandbox only, never auto-synced back; export publishes work to a host repo branch on demand.
+- **Built-in agents**: profiles can declare a known coding agent (`[agent] name = "opencode" | "pi"`); `algiz sandbox <name> agent` launches it fully jailed (interactive TUI included), `agent provision` explicitly copies its config + credentials into the sandbox home (owner-invoked, audit-logged), and egress stays explicit — see `examples/profiles/local-agent.toml` for the local-models pattern.
 
 ## Components
 

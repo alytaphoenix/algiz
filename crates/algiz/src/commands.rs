@@ -625,6 +625,80 @@ pub fn cmd_sandbox_run(name: &str, argv: &[String]) -> ExitCode {
     }
 }
 
+/// Single-quote a string for POSIX shell embedding (`'` -> `'\''`).
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Launch the profile's known agent inside the jail. Reads the enrolled
+/// profile (root-owned 0644, world-readable), resolves the agent binary
+/// (profile override, else the known candidates), and execs it through
+/// the profile's shell binary via the setuid launcher — stdio inherited,
+/// so interactive agent TUIs work. The launcher verifies the shell
+/// binary and drops to the service uid; the agent runs fully jailed.
+pub fn cmd_sandbox_agent(name: &str, args: &[String]) -> ExitCode {
+    let profile_path = format!("{}/{name}.toml", paths::PROFILES_DIR);
+    let toml = match std::fs::read_to_string(&profile_path) {
+        Ok(t) => t,
+        Err(e) => return fail(&format!("could not read {profile_path}: {e}")),
+    };
+    let profile = match Profile::parse(&toml) {
+        Ok(p) => p,
+        Err(e) => return fail(&format!("could not parse {profile_path}: {e}")),
+    };
+    let Some(agent) = &profile.agent else {
+        return fail(&format!(
+            "profile {name} declares no [agent] section — add one (name = \"pi\" | \"opencode\")"
+        ));
+    };
+    let binary = match &agent.binary {
+        Some(b) => b.clone(),
+        None => agent
+            .name
+            .binary_candidates()
+            .iter()
+            .find(|c| std::path::Path::new(c).exists())
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| {
+                format!("__missing__:{}", agent.name.binary_candidates().join(","))
+            }),
+    };
+    if let Some(candidates) = binary.strip_prefix("__missing__:") {
+        return fail(&format!(
+            "agent binary not found in known paths ({candidates}) — install it, pass [agent] binary = \"...\" in the profile, or re-run install.sh"
+        ));
+    }
+    // Wrapper: <shell> -c 'exec <binary> "$@"' algiz-agent <args...>
+    // "$@" forwards the user's arguments; algiz-agent becomes $0.
+    let wrapper = format!("exec {} \"$@\"", shell_quote(&binary));
+    let mut argv: Vec<String> = vec!["-c".into(), wrapper, "algiz-agent".into()];
+    argv.extend(args.iter().cloned());
+    cmd_sandbox_run(name, &argv)
+}
+
+/// `agent provision` — copy the known agent's config + credentials from
+/// the owner's home into the sandbox home (daemon-side, owner-authed,
+/// audit-logged). Explicit only; never automatic.
+pub fn cmd_sandbox_agent_provision(name: &str) -> ExitCode {
+    match control_call(
+        &Request::AgentProvision {
+            name: name.to_string(),
+        },
+        DEFAULT_TIMEOUT,
+    ) {
+        Ok(data) => {
+            if let Some(report) = data["report"].as_array() {
+                for line in report.iter().filter_map(|l| l.as_str()) {
+                    println!("  {line}");
+                }
+            }
+            println!("agent provisioned for {name}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(&e),
+    }
+}
+
 /// Daemon-mediated sandboxed exec (captured output; the phase-2 Forseti
 /// path). Requires the sandbox to be active.
 pub fn cmd_sandbox_exec(name: &str, argv: &[String]) -> ExitCode {

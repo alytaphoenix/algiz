@@ -27,6 +27,10 @@ pub struct Profile {
     pub scripts: Scripts,
     #[serde(default)]
     pub worktree: Worktree,
+    /// Built-in agent support: declares which known agent this profile
+    /// drives inside the jail (`algiz sandbox <name> agent`). Optional.
+    #[serde(default)]
+    pub agent: Option<AgentConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,6 +194,62 @@ pub struct WorktreeStatusInfo {
     pub target: PathBuf,
 }
 
+/// Built-in agent support: the known coding agents algiz knows how to
+/// launch inside a jail and provision credentials for. Keep this list
+/// small and explicit — each entry is a security-relevant integration
+/// (binary paths, credential files) reviewed in SECURITY.md.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentKind {
+    /// pi (pi.dev) — node-based coding agent. The binary must be the
+    /// root-owned copy install.sh makes at /Library/Algiz/agents/pi/pi
+    /// (the upstream install usually lives behind a 0700 home dir, which
+    /// the service uid cannot traverse).
+    Pi,
+    /// opencode (opencode.ai) — single binary, usually Homebrew.
+    Opencode,
+}
+
+impl AgentKind {
+    /// Default binary search paths, in order. The profile's
+    /// `[agent] binary` override wins over these.
+    pub fn binary_candidates(&self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Pi => &["/Library/Algiz/agents/pi/pi"],
+            AgentKind::Opencode => &["/opt/homebrew/bin/opencode", "/usr/local/bin/opencode"],
+        }
+    }
+
+    /// Credential/config paths (relative to the owner's home) that
+    /// `agent provision` copies into the sandbox home. Files that do not
+    /// exist are skipped; directories are copied recursively. Deliberately
+    /// excludes bulk data (e.g. opencode's session database) — config and
+    /// credentials only.
+    pub fn provision_paths(&self) -> &'static [&'static str] {
+        match self {
+            AgentKind::Pi => &[".pi/agent"],
+            AgentKind::Opencode => &[".config/opencode", ".local/share/opencode/auth.json"],
+        }
+    }
+}
+
+/// `[agent]` profile section: declares the known agent this profile
+/// drives inside the jail.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentConfig {
+    /// Which known agent: "pi" or "opencode".
+    pub name: AgentKind,
+    /// Optional binary override (absolute path). Defaults to the known
+    /// candidates for the agent.
+    #[serde(default)]
+    pub binary: Option<String>,
+}
+
+/// Shells whose `-c` / `"$@"` semantics the agent launch wrapper relies
+/// on. A profile with an `[agent]` section must use one of these as
+/// `program.binary` (the launcher still verifies it is root-owned).
+pub const AGENT_SHELLS: [&str; 3] = ["/bin/sh", "/bin/bash", "/bin/zsh"];
+
 impl Profile {
     /// Parse a profile from TOML text.
     pub fn parse(toml_text: &str) -> Result<Profile, String> {
@@ -261,6 +321,7 @@ pub fn validate(profile: &Profile) -> Result<(), Vec<String>> {
     validate_directories(profile, &mut errors);
     validate_scripts(profile, &mut errors);
     validate_worktree(profile, &mut errors);
+    validate_agent(profile, &mut errors);
 
     if errors.is_empty() {
         Ok(())
@@ -314,6 +375,31 @@ fn validate_program(profile: &Profile, errors: &mut Vec<String>) {
         if argv0.is_empty() || argv0.contains('/') || argv0.chars().any(char::is_whitespace) {
             errors.push(format!(
                 "program.argv0 {argv0:?}: must be a non-empty name without '/' or whitespace"
+            ));
+        }
+    }
+}
+
+/// `[agent]` section: the agent launch wrapper relies on the profile
+/// binary being a POSIX shell (`-c` / `"$@"` semantics), and the binary
+/// override must be a clean absolute path.
+fn validate_agent(profile: &Profile, errors: &mut Vec<String>) {
+    let Some(agent) = &profile.agent else {
+        return;
+    };
+    if !AGENT_SHELLS.contains(&profile.program.binary.as_str()) {
+        errors.push(format!(
+            "program.binary {:?}: profiles with an [agent] section must use a shell ({}) so the agent launch wrapper works",
+            profile.program.binary,
+            AGENT_SHELLS.join(", ")
+        ));
+    }
+    if let Some(binary) = &agent.binary {
+        if !binary.starts_with('/') {
+            errors.push(format!("agent.binary {binary:?}: must be an absolute path"));
+        } else if binary.split('/').any(|c| c == "..") {
+            errors.push(format!(
+                "agent.binary {binary:?}: path traversal ('..') is not allowed"
             ));
         }
     }
@@ -774,5 +860,76 @@ branch = "algiz-sandbox"
         let p = Profile::parse(&worktree_toml("").replace("branch = \"algiz-sandbox\"\n", "")).unwrap();
         assert_eq!(p.worktree.repos[0].branch, None);
         assert_eq!(p.default_worktree_branch(), "algiz/research-agent");
+    }
+
+    fn agent_toml(agent_section: &str) -> String {
+        valid_profile_toml().replace(
+            "binary = \"/Library/Algiz/apps/research-agent/current/agent\"",
+            "binary = \"/bin/sh\"",
+        ) + agent_section
+    }
+
+    #[test]
+    fn agent_section_parses_and_validates() {
+        let p = Profile::parse(&agent_toml("\n[agent]\nname = \"opencode\"\n")).unwrap();
+        assert_eq!(p.agent.as_ref().unwrap().name, AgentKind::Opencode);
+        assert!(validate(&p).is_ok());
+        let p = Profile::parse(&agent_toml("\n[agent]\nname = \"pi\"\n")).unwrap();
+        assert_eq!(p.agent.as_ref().unwrap().name, AgentKind::Pi);
+        assert!(validate(&p).is_ok());
+    }
+
+    #[test]
+    fn agent_unknown_name_rejected_at_parse() {
+        assert!(Profile::parse(&agent_toml("\n[agent]\nname = \"claude\"\n")).is_err());
+    }
+
+    #[test]
+    fn agent_requires_shell_program_binary() {
+        // valid_profile_toml uses a non-shell binary.
+        let toml = valid_profile_toml().to_string() + "\n[agent]\nname = \"opencode\"\n";
+        let p = Profile::parse(&toml).unwrap();
+        assert!(validate(&p).is_err());
+    }
+
+    #[test]
+    fn agent_binary_override_must_be_clean_absolute() {
+        let p = Profile::parse(&agent_toml(
+            "\n[agent]\nname = \"opencode\"\nbinary = \"relative/path\"\n",
+        ))
+        .unwrap();
+        assert!(validate(&p).is_err());
+        let p = Profile::parse(&agent_toml(
+            "\n[agent]\nname = \"opencode\"\nbinary = \"/opt/../etc/passwd\"\n",
+        ))
+        .unwrap();
+        assert!(validate(&p).is_err());
+        let p = Profile::parse(&agent_toml(
+            "\n[agent]\nname = \"opencode\"\nbinary = \"/opt/custom/opencode\"\n",
+        ))
+        .unwrap();
+        assert!(validate(&p).is_ok());
+        assert_eq!(
+            p.agent.as_ref().unwrap().binary.as_deref(),
+            Some("/opt/custom/opencode")
+        );
+    }
+
+    #[test]
+    fn agent_known_integrations_are_stable() {
+        // Guard rails for the security-relevant integration table:
+        // binary candidates and provision paths change only deliberately.
+        assert_eq!(
+            AgentKind::Pi.binary_candidates(),
+            &["/Library/Algiz/agents/pi/pi"]
+        );
+        assert_eq!(AgentKind::Pi.provision_paths(), &[".pi/agent"]);
+        assert!(AgentKind::Opencode
+            .binary_candidates()
+            .contains(&"/opt/homebrew/bin/opencode"));
+        assert_eq!(
+            AgentKind::Opencode.provision_paths(),
+            &[".config/opencode", ".local/share/opencode/auth.json"]
+        );
     }
 }

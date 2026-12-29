@@ -5,6 +5,8 @@ use std::path::PathBuf;
 pub const PREFIX: &str = "/Library/Algiz";
 pub const BIN_DIR: &str = "/Library/Algiz/bin";
 pub const APPS_DIR: &str = "/Library/Algiz/apps";
+/// Root-owned copies of known agent bundles (install.sh --pi-bundle).
+pub const AGENTS_DIR: &str = "/Library/Algiz/agents";
 pub const SOURCE_PROFILES_DIR: &str = "/Library/Algiz/profiles";
 
 pub const DB_DIR: &str = "/var/db/algiz";

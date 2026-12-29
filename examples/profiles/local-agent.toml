@@ -1,0 +1,47 @@
+# Local coding agent — a known agent (opencode or pi) working inside the
+# jail on a clone-mode worktree, talking only to your own inference
+# servers. This is the pattern for "agent acts on code, export merges back":
+#
+#   1. algiz profiles put local-agent.toml
+#   2. algiz sandbox local-agent on
+#   3. algiz sandbox local-agent agent provision   # copies opencode/pi
+#                                                   # config + keys into the
+#                                                   # sandbox home (explicit,
+#                                                   # audit-logged)
+#   4. algiz sandbox local-agent agent             # launches the agent TUI
+#                                                   # inside the jail
+#   5. algiz sandbox local-agent worktree export -m "..."   # publishes the
+#                                                   # work to a host branch
+#
+# Egress is explicit (fail-closed): loopback is always passed, so a local
+# model server on 127.0.0.1 needs no rule; a LAN inference host needs one
+# allow rule like the one below. Cloud model APIs would each need their
+# own rule — nothing is reachable unless declared.
+name = "local-agent"
+description = "Coding agent (opencode) jailed, working on a clone, local models only"
+
+[program]
+# Agent profiles must use a shell binary: the agent launch wrapper execs
+# the agent through it. The launcher still verifies it is root-owned.
+binary = "/bin/sh"
+argv0 = "sh"
+
+[agent]
+name = "opencode"
+# binary = "/opt/homebrew/bin/opencode"   # optional override; defaults to
+                                           # the known candidate paths
+
+[network]
+mode = "allowlist"
+allow = [
+  # Your LAN inference server (OpenAI-compatible). Replace with your host.
+  { host = "192.168.1.20", port = 8731, proto = "tcp" },
+]
+
+[[worktree.repos]]
+# clone mode: hardlinked objects (space-efficient) + a fully service-owned
+# .git, so the agent gets working git (status/diff/commit) inside the jail.
+# Export fetches the work into the host repo under algiz/<profile>--<dest>.
+source = "/Users/you/repos/my-project"
+dest = "my-project"
+mode = "clone"

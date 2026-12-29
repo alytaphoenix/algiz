@@ -32,6 +32,8 @@ commands:
                               directly; stdio inherited; exit code passthrough)
   sandbox <name> exec [args…]      run sandboxed via the daemon (captured output)
   sandbox <name> worktree list    show declared worktree entries + materialized state
+  sandbox <name> agent [-- args]  launch the profile's known agent inside the jail
+  sandbox <name> agent provision  copy agent config + credentials into the sandbox home
   sandbox <name> worktree export -m <msg> [--into <branch>]
                               commit the sandbox's changes and publish them on a
                               host repo branch (explicit, owner-authorized)
@@ -78,7 +80,7 @@ fn main() -> ExitCode {
         "sandbox" => {
             let Some(name) = rest.first() else {
                 return usage_err(
-                    "usage: algiz sandbox <name> on|off|status|test|run|exec|worktree list",
+                    "usage: algiz sandbox <name> on|off|status|test|run|exec|worktree list|agent [provision]",
                 );
             };
             match rest.get(1).map(String::as_str) {
@@ -109,8 +111,19 @@ fn main() -> ExitCode {
                         "usage: algiz sandbox <name> worktree list|export -m <msg> [--into <branch>]",
                     ),
                 },
+                Some("agent") => match rest.get(2).map(String::as_str) {
+                    Some("provision") => commands::cmd_sandbox_agent_provision(name),
+                    _ => {
+                        let args: Vec<String> = rest[2..]
+                            .iter()
+                            .skip_while(|a| a.as_str() == "--")
+                            .cloned()
+                            .collect();
+                        commands::cmd_sandbox_agent(name, &args)
+                    }
+                },
                 _ => usage_err(
-                    "usage: algiz sandbox <name> on|off|status|test|run|exec|worktree list",
+                    "usage: algiz sandbox <name> on|off|status|test|run|exec|worktree list|agent [provision]",
                 ),
             }
         }

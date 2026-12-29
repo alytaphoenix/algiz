@@ -68,6 +68,16 @@ Generalizes [Aegir's threat model](../aegir/SECURITY.md) from one jailed app to 
 - Materialized copies preserve symlinks; accessing a symlink target still requires the target's unix permissions for the service uid, so symlinks do not bypass file permissions. The `work/` dir is owned by the algiz owner (0755) — the owner materializes via owner-uid git (owner permissions, no group dependence); service accounts get traverse-only access and cannot create or rename entries; targets inside are service-owned. Daemon git invocations disable hooks (`core.hooksPath=/dev/null`) so repo hook scripts never run with daemon-invoked privileges.
 - A materialization failure aborts activation before any state or pf change (fail closed).
 
+### Agent provisioning (built-in agents)
+
+- Algiz knows a small explicit list of agents (`pi`, `opencode`); unknown names are rejected at profile parse time. Each integration (binary candidates, credential paths) is unit-tested in algiz-core and reviewed here.
+- **The agent runs fully jailed**: launched via `algiz sandbox <name> agent`, it execs as the service uid through the profile's shell binary — pf egress rules and unix permissions apply to it and all its children exactly as to any sandboxed process. Agent binaries are typically user-owned (Homebrew/npm) and would fail the launcher's root-owned check; the shell wrapper is the deliberate answer. Consequence, stated plainly: **the integrity of the agent binary is the owner's responsibility** (same as any user-installed tool) — the jail contains the blast radius regardless of who owns or modifies the binary.
+- **pi's binary must be the root-owned copy** at `/Library/Algiz/agents/pi/pi` (install.sh `--pi-bundle`): upstream installs usually sit behind a 0700 home directory the service uid cannot traverse. The copy is root-owned and not group/other-writable.
+- **Credentials move only on explicit command**: `agent provision` (owner/root peer, audit-logged) copies the agent's config + keys from the owner's home into the sandbox home, then locks the copy down (service-owned, dirs 0700, files 0600). Nothing is copied automatically; the owner decides when credentials enter a jail, and every copy is in the audit log. Re-provisioning replaces the previous copy.
+- **Fail-closed destination checks**: before any root write, the destination chain under the sandbox home is verified symlink-free — the sandboxed process controls that directory's contents and could plant a symlink to redirect a root copy (e.g. into /etc). A symlink anywhere in the chain refuses the whole provision.
+- **Egress is never auto-derived** from agent config: model endpoints must be declared as `network.allow` rules like any other profile. Loopback is always passed; everything else is denied unless declared.
+- Provisioned config may reference host paths that don't exist inside the jail (e.g. pi packages loaded via relative paths) — the agent may degrade or error on those; that is a config concern, not a jail escape (unix permissions still apply).
+
 ### Control socket authentication
 
 - Both sockets are `root:admin 0660` (only root and admin-group users can connect at all).

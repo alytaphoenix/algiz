@@ -179,3 +179,33 @@ pub fn chmod_recursive(root: &Path, dir_mode: u32, file_mode: u32) {
         let _ = chmod(&root.to_string_lossy(), file_mode);
     }
 }
+
+/// Home directory for a uid, from the system user database (getpwuid_r).
+/// Used to set HOME for uid-dropped children (git, agent provisioning) so
+/// they read that user's config rather than the daemon's.
+pub fn home_for_uid(uid: u32) -> Option<String> {
+    unsafe {
+        let mut pwd: libc::passwd = std::mem::zeroed();
+        let mut buf = vec![0u8; 16384];
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let rc = libc::getpwuid_r(
+            uid,
+            &mut pwd,
+            buf.as_mut_ptr() as *mut libc::c_char,
+            buf.len(),
+            &mut result,
+        );
+        if rc == 0 && !result.is_null() && !pwd.pw_dir.is_null() {
+            let home = std::ffi::CStr::from_ptr(pwd.pw_dir)
+                .to_string_lossy()
+                .into_owned();
+            if home.is_empty() {
+                None
+            } else {
+                Some(home)
+            }
+        } else {
+            None
+        }
+    }
+}

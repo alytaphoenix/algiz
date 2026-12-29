@@ -21,20 +21,28 @@ LABEL=com.algiz.daemon
 ANCHOR=com.algiz.sandboxes
 
 DO_BUILD=0
+PI_BUNDLE=
 
 usage() {
     cat <<EOF
-usage: sudo $0 [--build]
+usage: sudo $0 [--build] [--pi-bundle <prefix>]
 
 options:
-  --build     rebuild the Rust workspace even if release binaries exist
-  -h, --help  show this help
+  --build              rebuild the Rust workspace even if release binaries exist
+  --pi-bundle <prefix> copy node + the pi coding agent from <prefix> (which must
+                       contain bin/node and lib/node_modules/@earendil-works/
+                       pi-coding-agent) into /Library/Algiz/agents/pi as
+                       root-owned files, so pi can run inside a jail
+  -h, --help           show this help
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --build)   DO_BUILD=1; shift ;;
+        --pi-bundle)
+            [[ $# -ge 2 ]] || { echo "error: --pi-bundle requires a path" >&2; exit 1; }
+            PI_BUNDLE="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; usage >&2; exit 1 ;;
     esac
@@ -92,6 +100,39 @@ install -d -o root -g wheel -m 0755 "$DB" "$DB/profiles" "$DB/launcher" "$DB/pf"
 install -d -o root -g wheel -m 0700 "$DB/staging"
 install -d -o root -g admin -m 0750 "$LOGDIR"
 install -d -o root -g wheel -m 0755 "$RUNDIR"
+
+# --- pi agent bundle (optional) -------------------------------------------
+# pi's upstream install usually lives behind a 0700 home directory, which
+# the sandbox service uid cannot traverse — so the jail needs a root-owned,
+# reachable copy. Refresh after a pi upgrade by re-running with --pi-bundle.
+if [[ -n "$PI_BUNDLE" ]]; then
+    step "Installing the pi agent bundle from $PI_BUNDLE"
+    PI_DST="$PREFIX/agents/pi"
+    if [[ ! -x "$PI_BUNDLE/bin/node" ]]; then
+        echo "error: $PI_BUNDLE/bin/node not found or not executable" >&2
+        exit 1
+    fi
+    if [[ ! -d "$PI_BUNDLE/lib/node_modules/@earendil-works/pi-coding-agent" ]]; then
+        echo "error: pi-coding-agent package not found under $PI_BUNDLE/lib/node_modules" >&2
+        exit 1
+    fi
+    install -d -o root -g wheel -m 0755 "$PREFIX/agents" "$PI_DST"
+    install -o root -g wheel -m 0755 "$PI_BUNDLE/bin/node" "$PI_DST/node"
+    rm -rf "$PI_DST/bundle"
+    cp -R "$PI_BUNDLE/lib/node_modules/@earendil-works/pi-coding-agent" "$PI_DST/bundle"
+    chown -R root:wheel "$PI_DST/bundle"
+    chmod -R go-w "$PI_DST/bundle"
+    # Wrapper: PREFIX is the fixed constant /Library/Algiz in this script.
+    cat > "$PI_DST/pi" <<'WRAPPER'
+#!/bin/sh
+# Algiz pi agent launcher — root-owned copy installed by install.sh --pi-bundle.
+# Refresh after a pi upgrade: sudo ./Scripts/install.sh --pi-bundle <prefix>
+exec /Library/Algiz/agents/pi/node /Library/Algiz/agents/pi/bundle/dist/bundle/cli.js "$@"
+WRAPPER
+    chown root:wheel "$PI_DST/pi"
+    chmod 0755 "$PI_DST/pi"
+    echo "pi agent installed at $PI_DST/pi"
+fi
 
 # --- state files ---------------------------------------------------------
 

@@ -41,6 +41,11 @@ pub enum Request {
         #[serde(default)]
         into: Option<String>,
     },
+    /// Agent support: copy the known agent's config + credentials from the
+    /// owner's home into the sandbox home (explicit, owner-invoked,
+    /// audit-logged — never automatic).
+    #[serde(rename = "agent.provision")]
+    AgentProvision { name: String },
 }
 
 impl Request {
@@ -139,6 +144,10 @@ mod tests {
                 message: "m".into(),
                 into: None
             }
+        );
+        assert_eq!(
+            parse_request("{\"cmd\":\"agent.provision\",\"name\":\"x\"}").unwrap(),
+            Request::AgentProvision { name: "x".into() }
         );
         assert!(Request::WorktreeExport {
             name: "x".into(),
