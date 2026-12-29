@@ -520,6 +520,57 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
+/// `algiz sandbox <name> worktree export -m <msg> [--into <branch>]` —
+/// owner-authorized explicit export: commit the sandbox's changes and
+/// publish them on a host repo branch.
+pub fn cmd_sandbox_worktree_export(name: &str, args: &[String]) -> ExitCode {
+    let mut message: Option<String> = None;
+    let mut into: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-m" | "--message" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    return fail("usage: worktree export -m <msg> [--into <branch>]");
+                };
+                message = Some(v.clone());
+            }
+            "--into" => {
+                i += 1;
+                let Some(v) = args.get(i) else {
+                    return fail("usage: worktree export -m <msg> [--into <branch>]");
+                };
+                into = Some(v.clone());
+            }
+            other => return fail(&format!("unknown argument {other:?}")),
+        }
+        i += 1;
+    }
+    let Some(message) = message else {
+        return fail("usage: algiz sandbox <name> worktree export -m <msg> [--into <branch>]");
+    };
+    match control_call(
+        &Request::WorktreeExport {
+            name: name.to_string(),
+            message,
+            into,
+        },
+        DEFAULT_TIMEOUT,
+    ) {
+        Ok(data) => {
+            if let Some(report) = data["report"].as_array() {
+                for line in report.iter().filter_map(|l| l.as_str()) {
+                    println!("  {line}");
+                }
+            }
+            println!("export complete for {name}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(&e),
+    }
+}
+
 pub fn cmd_sandbox_test(name: &str) -> ExitCode {
     match control_call(
         &Request::SandboxTest {

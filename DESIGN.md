@@ -124,13 +124,17 @@ Validation rules (enforced in `algiz-core`, tested without root):
 
 Declared per profile (`[[worktree.repos]]`), materialized by the daemon into `/var/db/algiz/sandboxes/<name>/work/<dest>` **when the sandbox activates** (idempotent: existing targets are kept across activations; a materialization failure aborts activation before any state or pf change — fail closed).
 
-- **Direction is host → sandbox only.** Changes made inside are never auto-synced back to the host; export is an explicit operator action (plain `cp` out of the sandbox tree). Materialization therefore cannot become a write primitive against the host.
+- **Direction is host → sandbox only, unless the operator explicitly exports.** Changes made inside are never auto-synced back; publishing happens only through `algiz sandbox <name> worktree export -m <msg> [--into <branch>]` (owner-authorized control command, audit-logged).
 - **`mode = "copy"`**: `cp -R` as root, then the tree is chowned to the service account — a full isolated work area, also used for plain data directories.
 - **`mode = "worktree"`**: `git worktree add` run **as the source repo's owner uid/gid** (taken from the source directory metadata) so the user's repo never gains root-owned files and git's safe.directory check passes; the branch (default `algiz/<profile-name>`) is created at HEAD if missing. The target tree is then chowned to the service account. The sandbox shares the source repo's object store and refs — see SECURITY.md.
 - A `.gitconfig` with `safe.directory` entries (target + source) is written into the sandbox home so git running as the service account trusts the materialized worktrees; it affects nothing outside the jail.
 - The `work/` dir itself stays root-owned so the service account cannot rename entries out from under the daemon.
 - On profile delete, worktree-mode targets are detached from their source repos (`git worktree remove --force` + `prune`, best effort, logged) before the tree is chowned to root.
 - `algiz sandbox <name> worktree list` shows each entry's mode, branch, source, target, and materialized state (read-only; presence/size computed client-side).
+- **Export** (`worktree.export` protocol command, owner/root peer only): commits the sandbox's changes and publishes them on a host repo branch so the work can be merged at release time:
+  - *worktree mode*: the commit is made **as the source repo's owner** (command-scoped `safe.directory` for the service-owned worktree files, owner's git identity) and lands directly on the worktree branch in the shared repo — already visible on the host. Sandboxed git *read* operations work via the pre-written safe.directory; sandboxed *commits* are expected to fail on the shared gitdir's permissions, which is why export does the committing.
+  - *copy mode*: the commit is made inside the isolated copy **as the service account** (it owns that repo) with the owner's identity passed via `-c`, then fetched into the host repo as the source's owner under `algiz/<profile>/<dest>`.
+  - `--into <branch>` additionally fast-forwards that host branch to the exported ref (fetch ref-update; the working tree is never touched). Non-fast-forward is reported with the manual `git merge` command rather than forced.
 
 ## Service accounts
 

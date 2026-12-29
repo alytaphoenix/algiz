@@ -241,6 +241,220 @@ impl WorktreeManager {
         Ok(())
     }
 
+    /// Explicit export: commit the sandbox's changes and publish them on a
+    /// branch in the host repo, so the work can be merged at release time.
+    /// Never automatic — this is the owner-invoked counterpart of
+    /// materialization.
+    ///
+    /// - worktree mode: the target shares the source repo, so the commit
+    ///   (made as the source's owner, with a command-scoped safe.directory
+    ///   for the service-owned worktree files) lands directly on the
+    ///   worktree branch in the host repo.
+    /// - copy mode: the commit is made inside the isolated copy as the
+    ///   service account (it owns that repo), then fetched into the host
+    ///   repo as the source's owner under `algiz/<profile>/<dest>`.
+    /// - `into` optionally fast-forwards a host branch to the exported
+    ///   ref (fetch ref-update, working tree untouched); non-FF is
+    ///   reported with the manual merge command instead of forced.
+    pub fn export(
+        &self,
+        profile: &Profile,
+        uid: u32,
+        gid: u32,
+        message: &str,
+        into: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        if profile.worktree.repos.is_empty() {
+            return Err("profile declares no worktree entries".into());
+        }
+        if message.trim().is_empty() || message.contains('\n') {
+            return Err("export message must be a non-empty single line".into());
+        }
+        let mut report = Vec::new();
+        for entry in &profile.worktree.repos {
+            let target = paths::sandbox_subdir(&profile.name, "work").join(&entry.dest);
+            if !target.exists() {
+                report.push(format!("{}: skipped (not materialized)", entry.dest));
+                continue;
+            }
+            let target_str = target.to_string_lossy().into_owned();
+            let source_meta = std::fs::metadata(&entry.source)
+                .map_err(|e| format!("worktree source {}: {e}", entry.source))?;
+            let (suid, sgid) = (source_meta.uid(), source_meta.gid());
+
+            // Commit identity: the source repo's configured user, read as
+            // its owner; fallback is explicit and logged.
+            let name_r = self.git_as(suid, sgid, &["-C", &entry.source, "config", "user.name"]);
+            let email_r = self.git_as(suid, sgid, &["-C", &entry.source, "config", "user.email"]);
+            let author_name = {
+                let n = name_r.stdout.trim();
+                if n.is_empty() { "Algiz Export" } else { n }
+            };
+            let author_email = {
+                let e = email_r.stdout.trim();
+                if e.is_empty() { "algiz@localhost" } else { e }
+            };
+            if name_r.stdout.trim().is_empty() || email_r.stdout.trim().is_empty() {
+                self.logger.daemon(&format!(
+                    "worktree: WARNING no git identity configured in {} — exporting as {author_name} <{author_email}>",
+                    entry.source
+                ));
+            }
+
+            let exported_ref: String = match entry.mode {
+                WorktreeMode::Worktree => {
+                    let branch = profile.worktree_branch(entry);
+                    let safe = format!("safe.directory={target_str}");
+                    let status = self.git_as(
+                        suid,
+                        sgid,
+                        &["-c", &safe, "-C", &target_str, "status", "--porcelain"],
+                    );
+                    if !status.success() {
+                        return Err(format!(
+                            "{}: git status failed: {}",
+                            entry.dest,
+                            status.error_output()
+                        ));
+                    }
+                    if status.stdout.trim().is_empty() {
+                        report.push(format!("{}: no changes to export", entry.dest));
+                    } else {
+                        let add = self.git_as(
+                            suid,
+                            sgid,
+                            &["-c", &safe, "-C", &target_str, "add", "-A"],
+                        );
+                        if !add.success() {
+                            return Err(format!("{}: git add failed: {}", entry.dest, add.error_output()));
+                        }
+                        let commit = self.git_as(
+                            suid,
+                            sgid,
+                            &[
+                                "-c", &safe,
+                                "-c", &format!("user.name={author_name}"),
+                                "-c", &format!("user.email={author_email}"),
+                                "-C", &target_str,
+                                "commit", "-m", message,
+                            ],
+                        );
+                        if !commit.success() {
+                            return Err(format!(
+                                "{}: git commit failed: {}",
+                                entry.dest,
+                                commit.error_output()
+                            ));
+                        }
+                        report.push(format!(
+                            "{}: committed as {author_name} <{author_email}> on branch {branch} (shared repo — already visible on the host)",
+                            entry.dest
+                        ));
+                    }
+                    branch
+                }
+                WorktreeMode::Copy => {
+                    // Commit inside the isolated copy as the service
+                    // account (it owns that repo), with the owner's
+                    // identity passed explicitly.
+                    let status = self.git_as(uid, gid, &["-C", &target_str, "status", "--porcelain"]);
+                    if !status.success() {
+                        return Err(format!(
+                            "{}: git status failed: {}",
+                            entry.dest,
+                            status.error_output()
+                        ));
+                    }
+                    if !status.stdout.trim().is_empty() {
+                        let add = self.git_as(uid, gid, &["-C", &target_str, "add", "-A"]);
+                        if !add.success() {
+                            return Err(format!("{}: git add failed: {}", entry.dest, add.error_output()));
+                        }
+                        let commit = self.git_as(
+                            uid,
+                            gid,
+                            &[
+                                "-c", &format!("user.name={author_name}"),
+                                "-c", &format!("user.email={author_email}"),
+                                "-C", &target_str,
+                                "commit", "-m", message,
+                            ],
+                        );
+                        if !commit.success() {
+                            return Err(format!(
+                                "{}: git commit failed: {}",
+                                entry.dest,
+                                commit.error_output()
+                            ));
+                        }
+                    }
+                    let branch_r = self.git_as(
+                        uid,
+                        gid,
+                        &["-C", &target_str, "rev-parse", "--abbrev-ref", "HEAD"],
+                    );
+                    let src_branch = branch_r.stdout.trim().to_string();
+                    if src_branch.is_empty() || src_branch == "HEAD" {
+                        return Err(format!(
+                            "{}: cannot determine branch in sandbox copy (detached HEAD?)",
+                            entry.dest
+                        ));
+                    }
+                    let export_branch = format!("algiz/{}/{}", profile.name, entry.dest);
+                    let safe_t = format!("safe.directory={target_str}");
+                    let fetch = self.git_as(
+                        suid,
+                        sgid,
+                        &[
+                            "-c", &safe_t,
+                            "-C", &entry.source,
+                            "fetch", &target_str,
+                            &format!("{src_branch}:refs/heads/{export_branch}"),
+                        ],
+                    );
+                    if !fetch.success() {
+                        return Err(format!(
+                            "{}: fetch into host repo failed: {}",
+                            entry.dest,
+                            fetch.error_output()
+                        ));
+                    }
+                    report.push(format!(
+                        "{}: exported branch {src_branch} -> host branch {export_branch}",
+                        entry.dest
+                    ));
+                    export_branch
+                }
+            };
+
+            if let Some(into_branch) = into {
+                let ff = self.git_as(
+                    suid,
+                    sgid,
+                    &[
+                        "-C",
+                        &entry.source,
+                        "fetch",
+                        ".",
+                        &format!("{exported_ref}:{into_branch}"),
+                    ],
+                );
+                if ff.success() {
+                    report.push(format!(
+                        "{}: fast-forwarded host branch {into_branch} to {exported_ref}",
+                        entry.dest
+                    ));
+                } else {
+                    report.push(format!(
+                        "{}: could not fast-forward {into_branch} — merge manually: git -C {} merge {}",
+                        entry.dest, entry.source, exported_ref
+                    ));
+                }
+            }
+        }
+        Ok(report)
+    }
+
     /// Remove worktree-mode targets from the source repo's admin records
     /// before a profile is deleted (the sandbox tree itself is preserved
     /// and chowned to root by the caller). Best effort: failures are

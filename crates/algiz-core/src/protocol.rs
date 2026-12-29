@@ -32,6 +32,15 @@ pub enum Request {
         #[serde(default)]
         argv: Vec<String>,
     },
+    /// Worktree management: commit the sandbox's changes and publish them
+    /// on a branch in the host repo (explicit export — never automatic).
+    #[serde(rename = "worktree.export")]
+    WorktreeExport {
+        name: String,
+        message: String,
+        #[serde(default)]
+        into: Option<String>,
+    },
 }
 
 impl Request {
@@ -123,6 +132,20 @@ mod tests {
                 argv: vec![]
             }
         );
+        assert_eq!(
+            parse_request("{\"cmd\":\"worktree.export\",\"name\":\"x\",\"message\":\"m\"}").unwrap(),
+            Request::WorktreeExport {
+                name: "x".into(),
+                message: "m".into(),
+                into: None
+            }
+        );
+        assert!(Request::WorktreeExport {
+            name: "x".into(),
+            message: "m".into(),
+            into: None
+        }
+        .is_mutating());
     }
 
     #[test]

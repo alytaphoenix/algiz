@@ -32,6 +32,9 @@ commands:
                               directly; stdio inherited; exit code passthrough)
   sandbox <name> exec [args…]      run sandboxed via the daemon (captured output)
   sandbox <name> worktree list    show declared worktree entries + materialized state
+  sandbox <name> worktree export -m <msg> [--into <branch>]
+                              commit the sandbox's changes and publish them on a
+                              host repo branch (explicit, owner-authorized)
   logs [--list] [--file NAME] read /var/log/algiz (permissions enforce sudo)
   help                        show this help
 ";
@@ -101,7 +104,10 @@ fn main() -> ExitCode {
                 }
                 Some("worktree") => match rest.get(2).map(String::as_str) {
                     Some("list") => commands::cmd_sandbox_worktree_list(name),
-                    _ => usage_err("usage: algiz sandbox <name> worktree list"),
+                    Some("export") => commands::cmd_sandbox_worktree_export(name, &rest[3..]),
+                    _ => usage_err(
+                        "usage: algiz sandbox <name> worktree list|export -m <msg> [--into <branch>]",
+                    ),
                 },
                 _ => usage_err(
                     "usage: algiz sandbox <name> on|off|status|test|run|exec|worktree list",

@@ -12,7 +12,7 @@ use std::time::Duration;
 use algiz_core::paths;
 use algiz_core::pf::{self, ActiveSandbox};
 use algiz_core::pfctl::parse_rule_stats;
-use algiz_core::profile::{NetworkMode, Profile, Proto};
+use algiz_core::profile::{NetworkMode, Profile, Proto, service_user_name};
 use algiz_core::state::ActiveSandboxRecord;
 use serde_json::{Value, json};
 
@@ -63,6 +63,44 @@ impl SandboxManager {
             self.deactivate(name)?;
         }
         self.status_payload(name, on)
+    }
+
+    /// `worktree.export` — explicit, owner-invoked publish of the
+    /// sandbox's work to a branch in the host repo (never automatic).
+    pub fn export_worktree(
+        &self,
+        name: &str,
+        message: &str,
+        into: Option<&str>,
+    ) -> Result<Value, String> {
+        let profile = self
+            .profiles
+            .load(name)
+            .map_err(|_| format!("profile {name} is not enacted"))?;
+        // Service uid/gid for copy-mode commits: from the active record,
+        // else a fresh account lookup (export works while inactive too —
+        // the sandbox tree persists).
+        let (uid, gid) = {
+            let snap = self.state.snapshot();
+            match snap.active_sandboxes.iter().find(|r| r.name == name) {
+                Some(r) => (r.uid, r.gid),
+                None => {
+                    let user = service_user_name(name);
+                    let uid = self
+                        .accounts
+                        .lookup_uid(&user)
+                        .ok_or_else(|| format!("service account for {name} not found"))?;
+                    let gid = self.accounts.lookup_gid(&user).unwrap_or(uid);
+                    (uid, gid)
+                }
+            }
+        };
+        let report = self.worktrees.export(&profile, uid, gid, message, into)?;
+        self.logger.daemon(&format!(
+            "worktree.export: {name} — {} report line(s)",
+            report.len()
+        ));
+        Ok(json!({ "name": name, "report": report }))
     }
 
     /// Status JSON in the CLI contract shape: {name, on, pfEnabled,

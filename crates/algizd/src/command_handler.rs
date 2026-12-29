@@ -178,6 +178,14 @@ impl CommandHandler {
             Request::SandboxSet { name, on } => self.ctx.sandboxes.set(name, *on),
             Request::SandboxTest { name } => self.ctx.sandboxes.test(name),
             Request::SandboxExec { name, argv } => self.ctx.sandboxes.exec(name, argv),
+            Request::WorktreeExport {
+                name,
+                message,
+                into,
+            } => self
+                .ctx
+                .sandboxes
+                .export_worktree(name, message, into.as_deref()),
         }
     }
 }
@@ -193,6 +201,7 @@ fn cmd_name(request: &Request) -> &'static str {
         Request::SandboxSet { .. } => "sandbox.set",
         Request::SandboxTest { .. } => "sandbox.test",
         Request::SandboxExec { .. } => "sandbox.exec",
+        Request::WorktreeExport { .. } => "worktree.export",
     }
 }
 
