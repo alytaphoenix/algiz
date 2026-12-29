@@ -1,6 +1,6 @@
 # Algiz — security model
 
-Generalizes [Aegir's threat model](../aegir/SECURITY.md) from one jailed app to many declarative sandbox profiles. Read Aegir's SECURITY.md for the empirical findings (credential-lookup fail-open, state flushing, brokered DNS) — they apply here unchanged and are the reason the ruleset below looks the way it does.
+Generalizes [Aegir's threat model](https://github.com/alytaphoenix/aegir/blob/main/SECURITY.md) from one jailed app to many declarative sandbox profiles. Read [Aegir's SECURITY.md](https://github.com/alytaphoenix/aegir/blob/main/SECURITY.md) for the empirical findings (credential-lookup fail-open, state flushing, brokered DNS) — they apply here unchanged and are the reason the ruleset below looks the way it does.
 
 ## Threat model
 

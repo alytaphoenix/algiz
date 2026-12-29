@@ -2,7 +2,7 @@
 
 Algiz (ᛉ, the Norse rune of protection) is a **declarative pf sandbox platform for macOS**: you describe a sandbox in a profile file, and algiz builds everything around it — a hidden service account, a fail-closed pf ruleset, a locked directory tree, a scrubbed environment, and setup/teardown scripting — so the sandboxed program runs with exactly the access the profile allows and nothing else.
 
-It generalizes the machinery of [Aegir](../aegir/DESIGN.md) (which jails exactly one app, the Splash inference engine) into a multi-profile platform, and takes its TUI/GUI design language from [Forseti](../forseti/README.md) (ratatui TUI + iced GUI). Phase 2 makes algiz a sandbox backend for Forseti's broker, alongside Forseti's existing Lima container sandbox.
+It generalizes the machinery of [Aegir](https://github.com/alytaphoenix/aegir/blob/main/DESIGN.md) (which jails exactly one app, the Splash inference engine) into a multi-profile platform, and takes its TUI/GUI design language from [Forseti](https://github.com/alytaphoenix/forseti) (ratatui TUI + iced GUI). Phase 2 makes algiz a sandbox backend for Forseti's broker, alongside Forseti's existing Lima container sandbox.
 
 ## Goals
 
