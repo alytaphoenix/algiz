@@ -173,7 +173,9 @@ pub enum WorktreeMode {
     /// chown/chmod skip multiply-linked files — see fsutil); they are
     /// mode 444 and readable by the service account. Export commits
     /// inside the sandbox as the service account, then fetches the branch
-    /// into the host repo under `algiz/<profile>/<dest>`.
+    /// into the host repo under `algiz/<profile>--<dest>` (sibling-ref
+    /// naming — `algiz/<profile>/<dest>` would D/F-conflict with the
+    /// worktree-mode default branch `algiz/<profile>`).
     Clone,
 }
 

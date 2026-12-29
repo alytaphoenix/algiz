@@ -418,11 +418,11 @@ fn normalize_modes(root: &Path) {
     ///   worktree branch in the host repo.
     /// - copy mode: the commit is made inside the isolated copy as the
     ///   service account (it owns that repo), then fetched into the host
-    ///   repo as the source's owner under `algiz/<profile>/<dest>`.
+    ///   repo as the source's owner under `algiz/<profile>--<dest>`.
     /// - clone mode: same as copy mode — the clone's own .git is fully
     ///   service-owned, so the commit is made inside the sandbox as the
     ///   service account and fetched into the host repo under
-    ///   `algiz/<profile>/<dest>`. (Hardlinked object files stay owned by
+    ///   `algiz/<profile>--<dest>`. (Hardlinked object files stay owned by
     ///   the source owner; the fetch reads them as the owner.)
     /// - `into` optionally fast-forwards a host branch to the exported
     ///   ref (fetch ref-update, working tree untouched); non-FF is
@@ -584,7 +584,11 @@ fn normalize_modes(root: &Path) {
                             entry.dest
                         ));
                     }
-                    let export_branch = format!("algiz/{}/{}", profile.name, entry.dest);
+                    // Sibling-ref naming: `algiz/<profile>--<dest>` cannot
+                    // D/F-conflict with the worktree-mode default branch
+                    // `algiz/<profile>` (a loose ref file blocks creating
+                    // refs beneath it as a directory — field finding).
+                    let export_branch = format!("algiz/{}--{}", profile.name, entry.dest);
                     let safe_t = format!("safe.directory={target_str}");
                     let fetch = self.git_as(
                         suid,
