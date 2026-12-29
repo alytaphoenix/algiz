@@ -4,6 +4,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/alytaphoenix/algiz/blob/main/LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014%2B%20%C2%B7%20Apple%20Silicon-blue)](https://github.com/alytaphoenix/algiz#install)
 
+![algiz header](.github/header.gif)
+
 ᛉ **Declarative pf sandboxes for macOS.** Describe a sandbox in a profile file; algiz builds everything around it — a hidden service account, a fail-closed pf ruleset, a locked directory tree, a scrubbed environment, and setup/teardown scripting — so the sandboxed program runs with exactly the access the profile allows and nothing else.
 
 Algiz generalizes the jail machinery of [Aegir](https://github.com/alytaphoenix/aegir) (which sandboxes exactly one app) into a multi-profile platform, with a TUI and GUI designed after [Forseti](https://github.com/alytaphoenix/forseti). Phase 2 plugs algiz into Forseti's broker as a sandbox backend alongside its Lima containers; until then it is fully standalone.
