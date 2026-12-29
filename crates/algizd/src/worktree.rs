@@ -343,6 +343,12 @@ fn normalize_modes(root: &Path) {
                 ));
                 continue;
             }
+            // The jail runs with a restrictive umask, so files the sandboxed
+            // process created are 0600 (and any .git it initialized is 0700)
+            // service-owned. Export git runs as the source owner (worktree
+            // mode) or fetches as the owner (copy mode) and could not read
+            // those. Heal modes first; normalize_modes never follows symlinks.
+            Self::normalize_modes(&target);
             let source_meta = std::fs::metadata(&entry.source)
                 .map_err(|e| format!("worktree source {}: {e}", entry.source))?;
             let (suid, sgid) = (source_meta.uid(), source_meta.gid());
