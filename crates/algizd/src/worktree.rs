@@ -54,10 +54,17 @@ impl WorktreeManager {
             return Ok(Vec::new());
         }
         let work_dir = paths::sandbox_subdir(&profile.name, "work");
-        fsutil::ensure_dir(&work_dir.to_string_lossy(), 0o755, 0, 0)?;
-        // The work dir itself stays root-owned so the service account
-        // cannot rename entries out from under the daemon; targets inside
-        // are chowned to the service account.
+        // root:admin 0775 — the owner (admin group) can materialize targets
+        // via owner-uid git; service accounts get traverse-only access
+        // (r-x for other) and cannot create or rename entries. Targets
+        // inside are chowned to the service account. (Field lesson: an
+        // earlier root:root 0755 blocked owner-uid git from creating the
+        // worktree target — activation failed closed, correctly.)
+        let (dir_mode, dir_gid) = match fsutil::admin_gid() {
+            Some(g) => (0o775, g),
+            None => (0o755, 0),
+        };
+        fsutil::ensure_dir(&work_dir.to_string_lossy(), dir_mode, 0, dir_gid)?;
         let mut done = Vec::new();
         for entry in &profile.worktree.repos {
             let target = work_dir.join(&entry.dest);

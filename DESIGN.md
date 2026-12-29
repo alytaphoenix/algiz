@@ -128,7 +128,7 @@ Declared per profile (`[[worktree.repos]]`), materialized by the daemon into `/v
 - **`mode = "copy"`**: `cp -R` as root, then the tree is chowned to the service account — a full isolated work area, also used for plain data directories.
 - **`mode = "worktree"`**: `git worktree add` run **as the source repo's owner uid/gid** (taken from the source directory metadata) so the user's repo never gains root-owned files and git's safe.directory check passes; the branch (default `algiz/<profile-name>`) is created at HEAD if missing. The target tree is then chowned to the service account. The sandbox shares the source repo's object store and refs — see SECURITY.md.
 - A `.gitconfig` with `safe.directory` entries (target + source) is written into the sandbox home so git running as the service account trusts the materialized worktrees; it affects nothing outside the jail.
-- The `work/` dir itself stays root-owned so the service account cannot rename entries out from under the daemon.
+- The `work/` dir is `root:admin 0775`: the owner (admin group) can materialize targets via owner-uid git; service accounts get traverse-only access (r-x for other) and cannot create or rename entries; targets inside are chowned to the service account.
 - On profile delete, worktree-mode targets are detached from their source repos (`git worktree remove --force` + `prune`, best effort, logged) before the tree is chowned to root.
 - `algiz sandbox <name> worktree list` shows each entry's mode, branch, source, target, and materialized state (read-only; presence/size computed client-side).
 - **Export** (`worktree.export` protocol command, owner/root peer only): commits the sandbox's changes and publishes them on a host repo branch so the work can be merged at release time:
