@@ -75,6 +75,25 @@ pub fn provision(
         // Fail closed on symlinks anywhere in the destination chain.
         check_dst_chain(&sandbox_home, rel)?;
 
+        // Back up jail-owned excluded files (in memory, size-capped) before
+        // replacing the destination: exclusions are bidirectional — the
+        // host's version must never enter the jail, and the jail's own
+        // version (e.g. its managed-service port + password) survives
+        // re-provisioning.
+        let mut backups: Vec<(String, Vec<u8>)> = Vec::new();
+        for exclusion in kind.provision_exclusions() {
+            let p = sandbox_home.join(exclusion);
+            if p.starts_with(&dst) {
+                if let Ok(m) = std::fs::symlink_metadata(&p) {
+                    if m.is_file() && m.len() <= 1_000_000 {
+                        if let Ok(bytes) = std::fs::read(&p) {
+                            backups.push((exclusion.to_string(), bytes));
+                        }
+                    }
+                }
+            }
+        }
+
         // Clean re-provision: remove any existing real destination.
         if let Ok(m) = std::fs::symlink_metadata(&dst) {
             if m.file_type().is_symlink() {
@@ -120,6 +139,18 @@ pub fn provision(
                 }
                 logger.daemon(&format!("agent.provision: excluded {exclusion}"));
                 report.push(format!("{exclusion}: excluded (host runtime state)"));
+            }
+        }
+
+        // Restore jail-owned excluded files backed up above.
+        for (excl_rel, bytes) in &backups {
+            let p = sandbox_home.join(excl_rel);
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if std::fs::write(&p, bytes).is_ok() {
+                logger.daemon(&format!("agent.provision: preserved jail-owned {excl_rel}"));
+                report.push(format!("{excl_rel}: preserved (jail-owned state)"));
             }
         }
 
